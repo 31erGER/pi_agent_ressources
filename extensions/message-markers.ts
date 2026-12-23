@@ -490,7 +490,9 @@ export class RailDocument implements Component {
 
 	render(width: number): string[] {
 		const lines = this.inner.render(width);
-		return this.rail.overlay(lines, width);
+		// pi's Component.render() is typed readonly but returns a fresh mutable
+		// array; overlay() composites in place (see its doc comment).
+		return this.rail.overlay(lines as string[], width);
 	}
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {

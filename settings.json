@@ -1,8 +1,9 @@
 {
-  "lastChangelogVersion": "1.5.2",
+  "lastChangelogVersion": "1.9.0",
   "showHardwareCursor": true,
   "httpIdleTimeoutMs": 0,
   "enableInstallTelemetry": false,
+  "reserveTokens": 32768,
   "extensions": [
     "/home/julian/.pi/projects/audio-notification/notify-on-settle.ts"
   ],
@@ -10,5 +11,16 @@
   "hideThinkingBlock": true,
   "modelThinkingLevels": {
     "lmstudio/qwen/qwen3.8-27b": "xhigh"
-  }
+  },
+  "compaction": {
+    "reserveTokens": 16384,
+    "keepRecentTokens": 20000,
+    "modelOverrides": {
+      "some-provider/big-model": {
+        "reserveTokens": 400000
+      }
+    }
+  },
+  "defaultProvider": "infvr",
+  "defaultModel": "GlimmerR"
 }

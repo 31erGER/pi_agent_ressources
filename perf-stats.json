@@ -2,46 +2,130 @@
   "version": 1,
   "tools": {
     "read": {
-      "calls": 215,
-      "totalMs": 386,
-      "maxMs": 8,
+      "calls": 4206,
+      "totalMs": 12506,
+      "maxMs": 1282,
       "firstSeen": "2026-11-03T12:47:05.669Z",
-      "lastUsed": "2026-11-18T16:06:49.421Z"
+      "lastUsed": "2026-12-23T19:51:27.408Z"
     },
     "bash": {
-      "calls": 1678,
-      "totalMs": 10679924,
-      "maxMs": 1200075,
+      "calls": 19248,
+      "totalMs": 87761756,
+      "maxMs": 10897858,
       "firstSeen": "2026-11-03T12:47:36.628Z",
-      "lastUsed": "2026-11-18T16:09:34.666Z"
+      "lastUsed": "2026-12-23T19:51:48.362Z"
     },
     "write": {
-      "calls": 135,
-      "totalMs": 1342,
-      "maxMs": 195,
+      "calls": 1510,
+      "totalMs": 9861068,
+      "maxMs": 9560290,
       "firstSeen": "2026-11-03T12:56:37.582Z",
-      "lastUsed": "2026-11-18T10:17:52.573Z"
+      "lastUsed": "2026-12-23T19:49:55.586Z"
     },
     "edit": {
-      "calls": 328,
-      "totalMs": 4433,
+      "calls": 2975,
+      "totalMs": 10159,
       "maxMs": 2623,
       "firstSeen": "2026-11-03T12:58:35.457Z",
-      "lastUsed": "2026-11-18T16:09:30.331Z"
+      "lastUsed": "2026-12-23T19:51:39.530Z"
     },
     "search": {
-      "calls": 21,
-      "totalMs": 21155,
-      "maxMs": 3014,
+      "calls": 126,
+      "totalMs": 98514,
+      "maxMs": 3015,
       "firstSeen": "2026-11-09T08:50:17.633Z",
-      "lastUsed": "2026-11-16T18:44:51.433Z"
+      "lastUsed": "2026-12-23T18:17:41.048Z"
     },
     "fetch": {
-      "calls": 38,
-      "totalMs": 13896,
+      "calls": 249,
+      "totalMs": 98645,
       "maxMs": 4599,
       "firstSeen": "2026-11-09T15:54:24.175Z",
-      "lastUsed": "2026-11-16T07:45:13.589Z"
+      "lastUsed": "2026-12-23T18:17:43.528Z"
+    },
+    "grep": {
+      "calls": 114,
+      "totalMs": 968,
+      "maxMs": 67,
+      "firstSeen": "2026-11-19T18:24:24.858Z",
+      "lastUsed": "2026-12-23T18:54:52.531Z"
+    },
+    "ls": {
+      "calls": 147,
+      "totalMs": 401,
+      "maxMs": 15,
+      "firstSeen": "2026-11-24T16:40:30.076Z",
+      "lastUsed": "2026-12-23T19:00:59.023Z"
+    },
+    "find": {
+      "calls": 5,
+      "totalMs": 219,
+      "maxMs": 113,
+      "firstSeen": "2026-12-04T17:05:24.553Z",
+      "lastUsed": "2026-12-23T18:50:15.164Z"
+    },
+    "market_status": {
+      "calls": 4,
+      "totalMs": 238,
+      "maxMs": 66,
+      "firstSeen": "2026-12-07T08:12:58.789Z",
+      "lastUsed": "2026-12-23T11:27:47.709Z"
+    },
+    "market_scan": {
+      "calls": 3,
+      "totalMs": 165834,
+      "maxMs": 120006,
+      "firstSeen": "2026-12-16T15:19:26.631Z",
+      "lastUsed": "2026-12-23T11:28:14.973Z"
+    },
+    "market_inspect": {
+      "calls": 5,
+      "totalMs": 71454,
+      "maxMs": 20196,
+      "firstSeen": "2026-12-16T15:26:16.422Z",
+      "lastUsed": "2026-12-23T11:28:29.793Z"
+    },
+    "bash.bash": {
+      "calls": 5,
+      "totalMs": 7,
+      "maxMs": 3,
+      "firstSeen": "2026-12-21T07:30:59.783Z",
+      "lastUsed": "2026-12-21T08:06:58.965Z"
+    },
+    "codemode": {
+      "calls": 27,
+      "totalMs": 829,
+      "maxMs": 64,
+      "firstSeen": "2026-12-21T22:24:13.412Z",
+      "lastUsed": "2026-12-23T18:44:54.890Z"
+    },
+    "mcp__hyperbox__hyperbox_status": {
+      "calls": 2,
+      "totalMs": 19,
+      "maxMs": 12,
+      "firstSeen": "2026-12-21T22:24:18.498Z",
+      "lastUsed": "2026-12-23T11:28:33.212Z"
+    },
+    "mcp__hyperbox__search_threads": {
+      "calls": 1,
+      "totalMs": 4,
+      "maxMs": 4,
+      "firstSeen": "2026-12-21T22:24:21.692Z",
+      "lastUsed": "2026-12-21T22:24:21.692Z"
+    },
+    "mcp__hyperbox__read_thread": {
+      "calls": 10,
+      "totalMs": 263,
+      "maxMs": 41,
+      "firstSeen": "2026-12-21T22:24:34.059Z",
+      "lastUsed": "2026-12-21T22:24:52.728Z"
+    },
+    "confirm_plan": {
+      "calls": 3,
+      "totalMs": 30003,
+      "maxMs": 10002,
+      "firstSeen": "2026-12-23T18:02:38.846Z",
+      "lastUsed": "2026-12-23T18:07:06.279Z"
     }
   }
 }
