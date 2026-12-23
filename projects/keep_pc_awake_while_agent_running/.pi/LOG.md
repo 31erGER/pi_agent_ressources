@@ -1,0 +1,35 @@
+# LOG.md — Work Log
+
+### 2026-11-18 17:37 · PLAN · plan created
+- PLAN: keep-awake extension (turn-scoped `systemd-inhibit` sleep lock; release at `agent_settled`). No previous plan. Baseline snapshot `.pi/baseline/2026-11-18_1737/` (empty — both target files are new).
+- NOTE: git top level above cwd is `/home/julian/.pi/agent` (a repo), but per extension-creator skill the project root is this designated project dir.
+
+### 2026-11-18 17:37 · DECISION · user-specified scope
+- DECISION: lock scope = agent run only (`agent_start` → `agent_settled`), NOT whole-session (refines earlier research). KDE 15-min idle-sleep (user-configured) is the baseline; extension must not alter any KDE/logind setting.
+- NOTE (research, verified live): `systemd-inhibit --what=sleep ...` acquires the lock (exit 0) even from our manager/no-seat session; `loginctl list-inhibitors` removed; `busctl ... GetInhibitors` polkit-denied here. Machine is bare metal (user corrected VM guess from DMI chassis_type=3 + generic product name).
+
+### 2026-11-18 ~18:30 · RESEARCH · KDE 15-min idle-sleep architecture (source-verified, invent.kde.org master)
+- User's 15-min idle-sleep is ACTIVE via powerdevil defaults (bare metal, canSuspend, AC): `AutoSuspendAction=Sleep(1)`, `AutoSuspendIdleTimeoutSec=900` (`daemon/powerdevilsettingsdefaults.cpp`); no explicit keys in `~/.config/powerdevilrc` (checked).
+- KDE idle timer is ONE-SHOT on Wayland: KF6 KIdleTime → kidletime Wayland plugin (`src/plugins/wayland/poller.cpp`) creates `ext_idle_notification_v1` protocol object per timeout; fires once, then dead. A blocked 15-min attempt is consumed and NOT retried → design v1 (logind lock only) broken for turns >15 min.
+- Re-arm exists: `PowerDevil::Core` re-registers ALL action idle timeouts on `InhibitionsChanged` ("Refresh action timers during inhibition change"); emitted by `PolicyAgent::AddInhibition` (after 5 s grace, de-bounce) and `ReleaseInhibition` (immediate).
+- Idle-suspend is policy-gated: `SuspendSession::onIdleTimeout` → `requirePolicyCheck(InterruptSession)` → aborts while an active InterruptSession(=1) inhibition exists.
+- Inhibition cookies are bound to the CALLER'S D-Bus connection (`m_cookieToBusService`, QDBusServiceWatcher auto-release) → one-shot `busctl call` insufficient; must hold live connection for the turn.
+- Powerdevil's own logind inhibitor covers only power/suspend/hibernate-key + lid — NOT `sleep` → separate logind sleep lock still required.
+- KWin `GetSessionIdleTime` = "not supported on this platform" (Wayland); logind `IdleHint` never set (session 5); AC DPMS off (`TurnOffDisplayWhenIdle=false`); logind IdleAction unset → powerdevil idle-suspend is the ONLY auto-sleep path.
+- powerdevil2 enums: `PowerButtonAction::Sleep=1`, `PolicyAgent::InterruptSession=1`, `ChangeScreenSettings=4` (implies InterruptSession in `addInhibitionTypeHelper`).
+- USER HINT confirmed: tray "block screen sleep and screen locking" toggle (middle-click too) = 2 legacy D-Bus calls (`applets/batterymonitor/plugin/inhibitmonitor_p.cpp`): (1) sleep: `org.freedesktop.PowerManagement.Inhibit` /`/org/freedesktop/PowerManagement/Inhibit` `Inhibit(who,why)→u`/`UnInhibit(u)`; (2) screen: `org.freedesktop.ScreenSaver.Inhibit`. Bridge `daemon/powerdevilfdoconnector.cpp`: `FdoConnector::Inhibit` → `PolicyAgent::addInhibitionWithExplicitDBusService(InterruptSession, who, why, message().service())` → same state as new API; `UnInhibit(cookie)` → `ReleaseInhibition` (immediate → re-arm). Tray icon/popup reflects active inhibitors (`HasInhibit` property, popup lists who+why) → free user-visible status for our extension.
+- DECISION: design v2 = two layers in one helper process `pi-awake-inhibit` (source `src/pi-awake-inhibit.c`, binary `~/.local/bin/`): (A) logind `Inhibit(sleep, block)` fd held for turn (hard block; same call systemd-inhibit uses, verified working); (B) legacy fdo `Inhibit("pi-keep-awake", "pi agent turn in progress")` cookie held for turn (blocks powerdevil idle-suspend; release re-arms fresh 15-min countdown ⇒ sleep guaranteed ≤15 min after turn end). Helper: prctl(PDEATHSIG) for orphan safety, PDEATHSIG/SIGTERM → UnInhibit + close fd + exit; screen half deliberately NOT taken (dimming saves power). Extension (TS, type-only imports) spawns helper on `agent_start`, SIGTERMs on `agent_settled` + `session_shutdown`; `agent_end` never used.
+- PLAN.md rewritten to v2 (open Q1-Q3 to user: approve v2; make 15 min explicit in powerdevilrc; approve C helper build w/ gcc+glib, fallback py3+gi then pure-Node).
+
+### 2026-11-18 18:5x · IMPLEMENT · design v2 built, all automated checks green
+- USER: "yes to all" (Q1 design v2, Q2 explicit powerdevilrc keys, Q3 helper build).
+- Step 1 probe: gcc 15.2 OK, glib 2.88 runtime OK but DEV HEADERS missing (no sudo) → helper = Python 3 + GDBus (fallback #2; py3+gi verified OK).
+- Files: `src/pi-awake-inhibit.py` (helper, ~200 lines), installed to `~/.local/bin/pi-awake-inhibit`; `test/helper.test.sh`; `test/keep-awake.test.ts`; `~/.pi/agent/extensions/keep-awake.ts` (thin wrapper, type-only imports, spawn non-detached + unref, acquire on agent_start / release on agent_settled + session_shutdown).
+- ENVIRONMENT PITFALLS found & fixed (also in PLAN §6.4):
+  1. Hardened system-bus dbus policy: logind `Inhibit` allowed ONLY via iface `org.freedesktop.login1.Manager` (root-interface variant denied by dbus-daemon "2 matched rules"). This is why systemd-inhibit (uses Manager) worked while our root-interface GDBus/busctl calls were denied. Fix: Manager iface.
+  2. GLib 2.88 `Gio.DBusConnection.new_for_address_sync` broken vs this dbus-broker ("message other than Hello without being registered") → use `DBUS_SESSION_BUS_ADDRESS` + `Gio.bus_get_sync(Gio.BusType.SESSION)` instead.
+  3. No `g-signal-disconnect` signal in this GLib's Python bindings → removed bus-disconnect watch (redundant: powerdevil auto-releases cookie on bus drop; logind lock correctly lives with the turn).
+  4. `HasInhibit` is a METHOD on iface `org.freedesktop.PowerManagement.Inhibit` at path `/org/freedesktop/PowerManagement` (not a property).
+- VERIFICATION: helper.test.sh T1–T4 PASS (cookie visible after the 5 s AddInhibition grace; HasInhibit true; SIGTERM→exit 0+released; PDEATHSIG orphan self-terminate+released). keep-awake.test.ts 6/6 PASS (one helper on agent_start; idempotent; settled clean+aborted releases; session_shutdown releases; no spurious warnings). Typecheck `npx -y -p typescript@5.9.2 tsc -p /tmp/tsconfig-keep-awake.json` → 0 errors. TDD sequence followed (red→green for both helper and extension tests).
+- Q2 done: `~/.config/powerdevilrc` backed up → `powerdevilrc.bak-2026-11-18`; `[AC][SuspendAndShutdown]` now has explicit `AutoSuspendAction=1`, `AutoSuspendIdleTimeoutSec=900` (identical to prior effective defaults; user keeps full freedom in System Settings).
+- REMAINING (Step 7, user-driven, real world): fresh pi session → turn → tray popup shows `pi-keep-awake` + no sleep during long idle turn; after settle → machine suspends ~15 min after last input. Escape hatch: `pkill -f pi-awake-inhibit`.
