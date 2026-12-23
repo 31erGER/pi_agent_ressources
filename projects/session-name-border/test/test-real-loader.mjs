@@ -1,15 +1,18 @@
 // Loads the ACTUAL extension file through pi's REAL extension loader
 // (loadExtensions + jiti) and renders the produced editor + footer.
 //
+// Border: session NAME on the LEFT of the BOTTOM border (under the text
+// input); PATH on the RIGHT of the TOP border.
+//
 // Footer: golden differential test — the extension's custom footer is
 // compared line-by-line against pi's real FooterComponent fed the SAME
 // session data: it must be byte-identical except for the ` • <name>`
 // suffix on the first line.
-import { FooterComponent } from "/home/julian/.pi/agent/install/releases/1.5.0/node_modules/@earendil-works/pi-coding-agent/dist/index.js";
-import { loadExtensions } from "/home/julian/.pi/agent/install/releases/1.5.0/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js";
-import { initTheme } from "/home/julian/.pi/agent/install/releases/1.5.0/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { FooterComponent } from "/home/julian/.pi/agent/install/releases/1.9.0/node_modules/@earendil-works/pi-coding-agent/dist/index.js";
+import { loadExtensions } from "/home/julian/.pi/agent/install/releases/1.9.0/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js";
+import { initTheme } from "/home/julian/.pi/agent/install/releases/1.9.0/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 initTheme(); // FooterComponent renders with the global interactive theme
-import { visibleWidth } from "/home/julian/.pi/agent/install/releases/1.5.0/node_modules/@earendil-works/pi-tui/dist/index.js";
+import { visibleWidth } from "/home/julian/.pi/agent/install/releases/1.9.0/node_modules/@earendil-works/pi-tui/dist/index.js";
 
 let failures = 0;
 function check(label, cond, extra = "") {
@@ -21,6 +24,7 @@ function check(label, cond, extra = "") {
 }
 const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
 const DASH = "─";
+const bottomOf = (lines) => lines[lines.length - 1];
 
 // --- shared mock session -----------------------------------------------------
 const entries = [
@@ -95,25 +99,27 @@ const editor = editorFactory(
 );
 check("editor created", editor && typeof editor.render === "function");
 
-// no name -> path alone
+// no name -> path on top right, bottom plain
 sessionName = undefined;
 let lines = editor.render(100);
-let plain = strip(lines[0]);
+let plain = strip(bottomOf(lines));
 check(
-	"no name: border shows ~/projects/demo",
-	plain === DASH.repeat(82) + " ~/projects/demo " + DASH && visibleWidth(lines[0]) === 100,
+	"no name: bottom border plain",
+	plain === DASH.repeat(100) && visibleWidth(bottomOf(lines)) === 100,
 	plain,
 );
+check("no name: top path right", strip(lines[0]) === DASH.repeat(82) + " ~/projects/demo " + DASH && visibleWidth(lines[0]) === 100, strip(lines[0]));
 
-// long name -> 70 a + ... + path (flipped: name left, path right)
+// long name -> 70 a + dots at the BOTTOM LEFT (name only, no path)
 sessionName = "a".repeat(100);
 lines = editor.render(100);
-plain = strip(lines[0]);
+plain = strip(bottomOf(lines));
 check(
-	"long name: 70 a + dots + path (border budget fits)",
-	plain === DASH.repeat(6) + " " + "a".repeat(70) + "..." + " • ~/projects/demo " + DASH && visibleWidth(lines[0]) === 100,
+	"long name: bottom left '─ ' + 70 a + '... ' + filler",
+	plain === `${DASH} ` + "a".repeat(70) + "... " + DASH.repeat(24) && visibleWidth(bottomOf(lines)) === 100,
 	plain,
 );
+check("long name: top path right, name not on top", strip(lines[0]) === DASH.repeat(82) + " ~/projects/demo " + DASH && !strip(lines[0]).includes("aaa"), strip(lines[0]));
 
 // --- golden footer differential -------------------------------------------------
 // Golden reference: pi's real FooterComponent fed the SAME session with the

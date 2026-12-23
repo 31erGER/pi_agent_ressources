@@ -1,18 +1,34 @@
 /**
- * Session name in the chat input's top border + nameless built-in footer.
+ * Session name in the chat input's bottom border + nameless built-in footer.
  *
  * Two related display behaviors in ONE file, so deleting this single file
  * restores pi's original look and feel:
  *
- *  1. TOP BORDER (right side of the colored line):
- *         ─────── my session name • ~/some/path ───────
- *     Name part capped at 70 visible columns, path with `~` abbreviation
- *     (same logic as the original footer); the label is "stuck to the
- *     left" — the beginning is always shown, only the right end gets `...`.
+ *  1. TOP BORDER (right side of the colored line above the text input):
+ *         ─────────────────────────── ~/some/path ─
+ *     Just the path (no session name), with `~` home abbreviation (same
+ *     logic as the original footer). Stuck to the left: the beginning is
+ *     always shown, only the right end gets `...`. When the agent is
+ *     working, the spinner + message at the top left are rendered in the
+ *     same theme blue as the session name (pi colors them via the
+ *     indicator's spinnerColorFn/messageColorFn, recolored here for the
+ *     `working` kind only; retry/compaction keep their own colors).
  *
- *  2. FOOTER: the original built-in footer minus its first (path/branch)
+ *  2. BOTTOM BORDER (left side of the colored line under the text input):
+ *         ─ my session name ───────────────────────────
+ *     Just the session name (no path); capped at 70 visible columns and
+ *     "stuck to the left" — the beginning is always shown, only the right
+ *     end gets `...`. No name set -> plain border. The name text itself is
+ *     rendered in the theme's blue (`theme.fg("mdLink")` — blue in the
+ *     dark/light/system themes) while the dashes stay border-colored. The
+ *     editor factory only receives EditorTheme (borderColor + selectList,
+ *     no blue token), so the full Theme is captured when the footer
+ *     factory runs (interactive-mode passes the live theme singleton
+ *     there); until then the name falls back to borderColor.
+ *
+ *  3. FOOTER: the original built-in footer minus its first (path/branch)
  *     line, which is gone entirely to save a row of UI space — the path
- *     (and the name) are already shown in the top border:
+ *     is already shown in the top border:
  *         ↑12.3k ↓1.8k R9.8k W2.3k CH60% $0.12 CTX34%(auto)  model  2providers
  *
  *     Implemented by wrapping pi's real FooterComponent (exported from the
@@ -33,6 +49,7 @@ import {
     CustomEditor,
     type ExtensionAPI,
     type ExtensionContext,
+    type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
     sliceByColumn,
@@ -72,14 +89,61 @@ function capName(name: string): string {
 }
 
 /**
- * Splice `label` into the trailing run of border dashes of a single-line
+ * Splice `label` into the LEADING run of border dashes of a single-line
+ * (possibly ANSI-colored) border, left-anchored: `─ <label> <filler>`.
+ * Only the leading run is touched, so everything after it (e.g. the
+ * ` ↓ N more ` scroll indicator of a scrolled input) stays byte-identical.
+ * When the label is wider than the run it is re-truncated from the right
+ * (`...`), so the beginning of the name is never the part that gets cut.
+ * Returns the original line when there is no room at all.
+ */
+function prependSessionName(
+    borderLine: string,
+    label: string,
+    borderColor: (text: string) => string,
+    labelColor: (text: string) => string = borderColor,
+): string {
+    const text = stripTerminalSequences(borderLine);
+    const width = visibleWidth(text);
+
+    // The leading run of border dashes (plain borders are all dashes; the
+    // scroll-indicator variant starts with a dash run too).
+    let runEnd = 0;
+    while (runEnd < width && text[runEnd] === DASH) runEnd++;
+    if (runEnd === 0) return borderLine;
+
+    let outLabel = label;
+    const budget = runEnd - 3; // 1 opening dash + 2 padding spaces
+    if (budget <= 0) return borderLine; // no room at all
+    if (visibleWidth(outLabel) > budget) {
+        // Left-anchored: keep the beginning, truncate only the right end.
+        outLabel =
+            budget >= 4
+                ? sliceByColumn(label, 0, budget - ELLIPSIS.length) + ELLIPSIS
+                : sliceByColumn(label, 0, budget); // no room for dots: as much as fits
+    }
+
+    const fill = runEnd - visibleWidth(outLabel) - 3;
+    // Dashes stay border-colored; only the name text gets labelColor (blue).
+    const head =
+        borderColor(`${DASH} `) +
+        labelColor(outLabel) +
+        borderColor(` ${DASH.repeat(fill)}`);
+    if (runEnd === width) return head; // plain border: head only
+    // Keep the remainder (scroll indicator + trailing dashes) untouched.
+    return `${head}${sliceByColumn(borderLine, runEnd, width - runEnd)}`;
+}
+
+/**
+ * Splice `label` into the TRAILING run of border dashes of a single-line
  * (possibly ANSI-colored) border, right-anchored: `<filler>─ <label> ─`.
  * The label text itself is left-anchored: when the label is wider than the
  * available run it is re-truncated from the right (`...`), so the beginning
- * (name, then path start) is never the part that gets cut. Returns the
- * original line when there is no room at all.
+ * of the path is never the part that gets cut. Everything before the
+ * trailing run (spinner, ` ↑ N more ` scroll indicator) is kept
+ * byte-identical. Returns the original line when there is no room at all.
  */
-function appendSessionName(
+function appendPath(
     borderLine: string,
     label: string,
     borderColor: (text: string) => string,
@@ -112,25 +176,92 @@ function appendSessionName(
 
 /**
  * The border extension: same as pi's editor, but the top border shows the
- * session name + path on the right.
+ * path on the right and the bottom border shows just the session name on
+ * the left (under the text input).
  */
 class SessionNameEditor extends CustomEditor {
     constructor(
         tui: ConstructorParameters<typeof CustomEditor>[0],
         theme: ConstructorParameters<typeof CustomEditor>[1],
         keybindings: ConstructorParameters<typeof CustomEditor>[2],
-        private readonly getLabel: () => string,
+        private readonly getNameLabel: () => string,
+        private readonly getPathLabel: () => string,
+        private readonly getTheme: () => Theme | undefined,
     ) {
         super(tui, theme, keybindings, { embedWorkingStatus: true });
     }
 
-    override render(width: number): string[] {
-        const lines = super.render(width);
-        const label = this.getLabel();
-        if (visibleWidth(label) > 0 && lines.length > 0) {
-            lines[0] = appendSessionName(lines[0], label, this.borderColor);
+    /**
+     * Blue per the current theme (resolved live per call, so theme
+     * switches are picked up); borderColor fallback when no full Theme
+     * has been captured yet or fg() throws.
+     */
+    private blueColor(text: string): string {
+        const theme = this.getTheme();
+        if (!theme) return this.borderColor(text);
+        try {
+            return theme.fg("mdLink", text);
+        } catch {
+            return this.borderColor(text);
         }
-        return lines;
+    }
+
+    override setWorkingStatusIndicator(
+        indicator: Parameters<CustomEditor["setWorkingStatusIndicator"]>[0],
+    ): void {
+        // Pi's WorkingStatusIndicator colors the spinner glyph and the
+        // message via spinnerColorFn/messageColorFn (editor.borderColor
+        // when embedded). Recolor only the `working` kind to the theme
+        // blue, then refresh the cached display so the new color shows
+        // immediately instead of on the next animation tick.
+        if (indicator) {
+            const duck = indicator as unknown as {
+                kind?: unknown;
+                spinnerColorFn?: unknown;
+                messageColorFn?: unknown;
+                updateDisplay?: () => void;
+            };
+            if (
+                duck.kind === "working" &&
+                typeof duck.spinnerColorFn === "function" &&
+                typeof duck.messageColorFn === "function"
+            ) {
+                duck.spinnerColorFn = (text: string) => this.blueColor(text);
+                duck.messageColorFn = (text: string) => this.blueColor(text);
+                try {
+                    duck.updateDisplay?.();
+                } catch {
+                    // Cached text refreshes on the next animation tick anyway.
+                }
+            }
+        }
+        super.setWorkingStatusIndicator(indicator);
+    }
+
+    protected override renderTopBorder(
+        width: number,
+        hiddenLineCount: number,
+    ): string {
+        const line = super.renderTopBorder(width, hiddenLineCount);
+        const label = this.getPathLabel();
+        return visibleWidth(label) > 0
+            ? appendPath(line, label, this.borderColor)
+            : line;
+    }
+
+    protected override renderBottomBorder(
+        width: number,
+        hiddenLineCount: number,
+    ): string {
+        const line = super.renderBottomBorder(width, hiddenLineCount);
+        const label = this.getNameLabel();
+        if (visibleWidth(label) === 0) return line;
+        return prependSessionName(
+            line,
+            label,
+            this.borderColor,
+            (text) => this.blueColor(text),
+        );
     }
 }
 
@@ -191,8 +322,7 @@ class NamelessFooter {
         try {
             const lines = this.inner.render(width);
             // The real footer's first line is always the pwd/branch line;
-            // the path is already shown in the editor's top border, so drop
-            // it to save a row of UI space (stats + status lines stay).
+            // drop it to save a row of UI space (stats + status lines stay).
             this.lastLines = lines.length > 1 ? lines.slice(1) : lines;
         } catch {
             // keep last good frame
@@ -213,23 +343,36 @@ export default function sessionNameBorder(pi: ExtensionAPI) {
     pi.on("session_start", (_event, ctx) => {
         if (ctx.mode !== "tui") return;
 
-        // 1) Top border: name + path on the right.
+        // 1) Top border: just the path, on the right.
         const home = process.env.HOME ?? process.env.USERPROFILE;
-        const getLabel = () => {
-            const cwd = formatCwd(ctx.sessionManager.getCwd(), home);
+        const getPathLabel = () => formatCwd(ctx.sessionManager.getCwd(), home);
+        // 2) Bottom border: just the session name, on the left.
+        const getNameLabel = () => {
             const name = (ctx.sessionManager.getSessionName() ?? "").trim();
-            return name ? `${capName(name)} • ${cwd}` : cwd;
+            return name ? capName(name) : "";
         };
+        // Captured from the footer factory below (the only factory that
+        // receives the full Theme). The theme singleton is a live proxy,
+        // so this stays current across theme switches.
+        let capturedTheme: Theme | undefined;
         ctx.ui.setEditorComponent(
             (tui, theme, keybindings) =>
-                new SessionNameEditor(tui, theme, keybindings, getLabel),
+                new SessionNameEditor(
+                    tui,
+                    theme,
+                    keybindings,
+                    getNameLabel,
+                    getPathLabel,
+                    () => capturedTheme,
+                ),
         );
 
-        // 2) Footer: the original built-in footer without the `• name` suffix.
-        ctx.ui.setFooter((_tui, _theme, footerData) =>
-            new NamelessFooter(
+        // 3) Footer: the original built-in footer without the `• name` suffix.
+        ctx.ui.setFooter((_tui, theme, footerData) => {
+            capturedTheme = theme;
+            return new NamelessFooter(
                 new FooterComponent(createNamelessSession(ctx), footerData),
-            ),
-        );
+            );
+        });
     });
 }

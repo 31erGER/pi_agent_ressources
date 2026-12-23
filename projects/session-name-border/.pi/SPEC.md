@@ -20,34 +20,65 @@ suffix — saving a row of UI space, since the path (and the name) are
 already shown in the top border. The custom footer is the built-in footer
 minus that pwd line, byte-identical on every remaining line.
 
-**v5 (current):** flipped label sides in the top border — the session
-name is now on the LEFT, the path on the RIGHT: `name • ~/some/path`
-(user request: "the session name is on the right and the path on the
-left at the border — flip sides"). Consequence for the left-anchored
-truncation: the name (primary info) is now the part that survives
-narrow-terminal truncation; the path is the part that gets `...`
-(first) and can disappear entirely below ~30 columns.
+**v9 (current):** the working animation (spinner + message) at the
+top-left of the top border uses the same theme blue as the session
+name. Pi's `WorkingStatusIndicator` colors both via
+`spinnerColorFn`/`messageColorFn` (editor.borderColor when embedded);
+`SessionNameEditor.setWorkingStatusIndicator()` recolors only
+`kind === "working"` to `mdLink` blue and calls `updateDisplay()`
+for an immediate refresh. Retry/compaction/branchSummary keep their
+own colors; indicators without the colorFns are left untouched.
+
+**v8:** the session NAME text on the bottom border is
+rendered in the theme's blue (`theme.fg("mdLink")`, blue in the
+built-in dark/light/system themes); the dashes stay border-colored.
+The editor factory only receives `EditorTheme` (borderColor +
+selectList — no blue token), so the full `Theme` is captured when the
+footer factory runs (interactive-mode passes the live theme singleton
+there) and resolved per render; before capture (or if `fg()` throws)
+the name falls back to borderColor.
+
+**v7:** split the two pieces of info across the two borders:
+the session NAME on the LEFT of the BOTTOM border (under the text
+input): `─ name ─────…` (no name → plain bottom border), and the
+PATH back on the RIGHT of the TOP border: `────── ~/some/path ─`
+(`~` abbreviation, path only — no name, no ` • `).
 
 ## 2. Technical Architecture & Data Flow
-- **Top border (v5 label order; v2 mechanics):** the editor's top border (`lines[0]` of
-  `Editor.render()`) is rewritten by a `CustomEditor` subclass
-  (`embedWorkingStatus: true`). `appendSessionName()` finds the trailing `─`
-  run in the ANSI-stripped line and replaces it with one single
-  `borderColor`-colored segment `<filler>─ <label> ─`.
-- **Label (v5, flipped):** `<capName(name)> • formatCwd(cwd, HOME)` when
-  a non-empty name is set; no/whitespace name → path alone. Name on the
-  left, path on the right. `formatCwd` replicates the built-in footer's
-  `formatCwdForFooter` (home → `~`, outside home → raw). Git branch
-  intentionally not in the border label.
-- **Truncation (label "stuck to the left"):**
+- **Top border (v7):** `SessionNameEditor` overrides
+  `CustomEditor.renderTopBorder(width, hiddenLineCount)` (protected,
+  called polymorphically by `Editor.render()`). `appendPath()` finds the
+  TRAILING `─` run in the ANSI-stripped line and replaces it with one
+  `borderColor`-colored segment `<filler>─ <path> ─`; everything before
+  it (working-status spinner, ` ↑ N more ` scroll indicator) stays
+  byte-identical via `sliceByColumn(line, 0, runStart)`.
+- **Bottom border (v6):** `SessionNameEditor` overrides
+  `Editor.renderBottomBorder(width, hiddenLineCount)` (protected, called
+  polymorphically by `Editor.render()` — so autocomplete lines after the
+  border are irrelevant). `prependSessionName()` finds the LEADING `─`
+  run in the ANSI-stripped line and replaces it with one
+  `borderColor`-colored segment `─ <label> <filler>`; the remainder of
+  the line (e.g. the ` ↓ N more ` scroll indicator) is kept
+  byte-identical via `sliceByColumn(line, runEnd, width - runEnd)`.
+- **Labels (v7):** top = `formatCwd(cwd, HOME)` only (home → `~`,
+  outside home → raw; git branch intentionally not shown), independent
+  of whether a session name is set. Bottom = just `capName(name)` when
+  a non-empty name is set; no/whitespace name → empty label → plain
+  bottom border. The path is back in the top border, so the footer's
+  pwd-line drop (v4) is justified again.
+- **Truncation (labels "stuck to the left"):**
   1. Name part: `visibleWidth > 70` → first 70 visible columns + `...`
      (dots always appended on truncation — see fixed bug in §5).
-  2. Full label wider than the border budget (`trailing - 3`): re-truncate
-     the whole label from the right with `...` (no dots when budget < 4:
-     show as much as fits; budget ≤ 0: plain border). v5 consequence:
-     re-truncation eats the PATH first (name start is never cut); with a
-     capped 70-col name the path can be cut to `~` (w80) or vanish
-     entirely (w60 → `dddd...`, path gone).
+  2. Bottom label wider than the leading-run budget (`runEnd - 3`):
+     re-truncate from the right with `...` (no dots when budget < 4:
+     show as much as fits; budget ≤ 0: plain border). On the
+     scroll-indicator variant the budget is only the leading run
+     (~half the width), so the name truncates before the ` ↓ N more `
+     indicator is ever touched.
+  3. Top path wider than the trailing-run budget (`trailing - 3`):
+     re-truncate from the right with `...` (same rules). On the
+     scroll-indicator variant the budget is only the trailing run, so
+     the path truncates before the ` ↑ N more ` indicator is touched.
 - **Footer (v4):** `ctx.ui.setFooter(factory)` — the factory wraps pi's
   **real `FooterComponent`** (root-exported) with a session shim and drops
   the first rendered line (always the pwd/branch line in the built-in
@@ -74,7 +105,7 @@ narrow-terminal truncation; the path is the part that gets `...`
 - **Data / Control Flow:**
   ```
   /name <name> → setSessionName → session_info entry + session_info_changed
-              → TUI re-render (built-in) → editor.render() [label live]
+              → TUI re-render (built-in) → renderBottomBorder() [label live]
               (footer re-renders too, but its name getter is masked → no change)
 
   session_start(tui) → ctx.ui.setEditorComponent(editorFactory)
@@ -85,7 +116,10 @@ narrow-terminal truncation; the path is the part that gets `...`
               → requestRender → footer re-reads getGitBranch() [no wiring needed]
   ```
 - **Acceptance Criteria:**
-  1. Border: as v2 (all 34 mock checks green).
+  1. Borders (v7): name only, LEFT of the BOTTOM border (no-name →
+     plain bottom border, ` ↓ N more ` intact); path only, RIGHT of
+     the TOP border (`~` abbreviation, raw outside home, spinner and
+     ` ↑ N more ` intact). Mock suite green vs pi 1.9.0.
   2. Footer: equal to the real `FooterComponent` (same session, name
      hidden) **minus its first line** — golden differential at widths
      200/100/60/30; no path text anywhere in the custom footer; name
@@ -100,19 +134,23 @@ narrow-terminal truncation; the path is the part that gets `...`
 - `~/.pi/agent/extensions/session-name-border.ts` — **the single extension**:
   - `formatCwd()` — `~` abbreviation (replicated, unexported in pi).
   - `capName()` — 70-column name cap + `...`.
-  - `appendSessionName()` — trailing-dash-run splice, left-anchored fitting,
-    single colored tail segment. (v5: label order is now `name • path`.)
-  - `SessionNameEditor extends CustomEditor` — `render()` override.
+  - `appendPath()` — trailing-dash-run splice of the TOP border.
+  - `prependSessionName()` — leading-dash-run splice of the BOTTOM
+    border, left-anchored fitting, remainder kept byte-identical.
+  - `SessionNameEditor extends CustomEditor` — `renderTopBorder()` +
+    `renderBottomBorder()` overrides (v7; v1–v5 spliced the top border
+    via `render()`).
   - `createNamelessSession(ctx)` — live session shim + name-masking Proxy.
   - `NamelessFooter` — Component wrapper around the real `FooterComponent`
     (`render` drops the pwd line + last-good-frame fallback, `invalidate`,
     `dispose`).
   - factory: `pi.on("session_start", …)` → setEditorComponent + setFooter.
 - `~/.pi/agent/projects/session-name-border/.pi/SPEC.md` — this spec.
-- `~/.pi/agent/projects/session-name-border/test/` — `test.mjs` (34 mock
-  checks, real CustomEditor + mock theme), `test-real-loader.mjs` (19 checks
-  incl. golden footer differential), `tsconfig.json` (strict vs 1.5.0).
-- (read-only refs — active pi **1.5.0**)
+- `~/.pi/agent/projects/session-name-border/test/` — `test.mjs` (mock
+  checks, real CustomEditor + mock theme), `test-real-loader.mjs` (real
+  loader + golden footer differential), `tsconfig.json` (strict vs 1.9.0).
+- (read-only refs — active pi **1.9.0**; tests were re-pointed from
+  1.5.0, whose release dir no longer exists)
   - `dist/modes/interactive/components/footer.js` — real `FooterComponent`:
     `getSessionStats()` (entry scan + `getContextUsage()`), `render()`
     (pwd/branch/name line, stats line, extension statuses); uses the
@@ -136,6 +174,20 @@ narrow-terminal truncation; the path is the part that gets `...`
 - [x] **Step 1:** v1 recon (name storage/event, border, editor wiring).
 - [x] **Step 2:** v1 extension + verification (all green).
 - [x] **Step 3 (v2):** `~/path • name` border label, re-verified all green.
+- [x] **Step 10 (v9):** working animation (spinner + message) in the
+  same theme blue via `setWorkingStatusIndicator()` recolor of the
+  `working` kind only. `test.mjs` 49 checks + real-loader +
+  `tsc --strict` green vs 1.9.0.
+- [x] **Step 8 (v8):** session name in theme blue (`mdLink`) on the
+  bottom border, dashes stay borderColor; full Theme captured via the
+  footer factory, resolved per render, borderColor fallback.
+  `test.mjs` 46 checks + real-loader + `tsc --strict` green vs 1.9.0.
+- [x] **Step 7 (v7):** path back on the RIGHT of the TOP border
+  (`formatCwd`, path only); name stays LEFT of the bottom border. Both
+  suites + `tsc --strict` green vs pi 1.9.0.
+- [x] **Step 5 (v6):** name-only, LEFT of the BOTTOM border (under the
+  input); top border untouched; tests re-pointed 1.5.0 → 1.9.0, both
+  suites + `tsc --strict` green.
 - [x] **Step 4 (v3→v4):** footer override in the same file (v4: pwd line
   dropped, not just the name suffix):
   - recon: `setFooter` API + `ReadonlyFooterDataProvider` surface;
@@ -154,13 +206,16 @@ narrow-terminal truncation; the path is the part that gets `...`
       nameless case == real nameless footer minus pwd line; dispose ok.
     - `tsc --strict` vs 1.5.0 `.d.ts`: clean (required adding
       `invalidate()` to the wrapper — pi-tui `Component` mandates it).
-- [ ] **Step 5 (user):** live-TUI smoke test:
-  - border: `/name short` → `~/… • short`; 100-char name → 70 + `...`;
-    `/name ''` → path alone; narrow terminal; spinner coexistence.
-  - footer: ONE row shorter than stock — no path/branch line; first line
-    is the token stats; status lines look exactly as before; after
-    `/name x` the footer does not change while the border does.
-  - delete the extension file → both border and footer revert to stock.
+- [ ] **Step 9 (user):** live-TUI smoke test (v7/v8):
+  - bottom border: session name in blue, dashes in border color.
+  - top border: `~/…` on the RIGHT above the input (raw path outside
+    home); spinner still works when thinking; scrolled input →
+    ` ↑ N more ` intact with the path truncated after it.
+  - bottom border: `/name short` → `─ short ─…` on the LEFT under the
+    input; 100-char name → 70 + `...`; `/name ''` → plain bottom
+    border; narrow terminal.
+  - footer: unchanged from v4 (one row shorter, no path/branch line).
+  - delete the extension file → both borders and footer revert to stock.
 
 ## 5. Negative Knowledge (Guardrails & Taboos)
 - **Single file is a hard requirement** (user: deleting the one file must
@@ -192,9 +247,11 @@ narrow-terminal truncation; the path is the part that gets `...`
   indicator (`routedModel`), no `(sub)` subscription suffix
   (`modelRuntime`), `(auto)` always shown (`autoCompactEnabled` not
   reachable from extensions).
-- **Do NOT** touch: bottom border, session files, LLM context,
+- **Do NOT** touch: session files, LLM context,
   `sendMessage`/`appendEntry`, working-status/scroll logic, git-branch
-  caching (provider-owned).
+  caching (provider-owned). Both borders are ours now (v7) — via the
+  `renderTopBorder`/`renderBottomBorder` overrides only; the top border
+  must still go through `embedWorkingStatus` for the spinner.
 - **Do NOT** add an extension-side `session_info_changed` handler: the TUI
   already re-renders on it; all label/footer data is read live.
 - **Do NOT** use the official example's `fitBorder` (truncates the wrong
@@ -205,17 +262,19 @@ narrow-terminal truncation; the path is the part that gets `...`
 - **Known pitfall:** working-status / `↑ N more` border variants are built
   from separate colored segments → splice by visible columns
   (`sliceByColumn`), never string indices.
-- **Known pitfall:** the top border's trailing `─` run is the ONLY region
-  to splice into; everything before it (spinner, scroll indicator) must
-  stay byte-identical.
+- **Known pitfall:** the bottom border's LEADING `─` run and the top
+  border's TRAILING `─` run are the ONLY regions to splice into;
+  everything outside them (` ↓ N more ` / ` ↑ N more ` scroll
+  indicators, spinner) must stay byte-identical. `sliceByColumn`'s
+  3rd arg is a LENGTH, not an end column.
 
 ## 6. Next Immediate Action
-- **Target:** v5 (flipped label: `name • path`) code complete and
-  verified — both mock + real-loader suites ALL PASSED (2025-11-16).
-- **Next Command:** user live-TUI smoke test of the flipped border
-  (name left / path right; narrow terminal → name survives, path
-  truncated first; `/name ''` → path alone), then delete-file revert
-  check. Re-run harness any time:
-  `cd ~/.pi/agent/projects/session-name-border/test && node test.mjs &&
-  node test-real-loader.mjs` (tsc: `cd /tmp/snb-test &&
-  ./node_modules/.bin/tsc -p ../.../test/tsconfig.json`).
+- **Target:** v9 (v8 + blue working animation, top-left) code
+  complete and verified vs pi 1.9.0 — both suites ALL PASSED (49 mock
+  checks), `tsc --strict` clean.
+- **Next Command:** user live-TUI smoke test of both borders (path
+  top-right; name bottom-left; `/name ''` → plain bottom border),
+  then delete-file revert check. Re-run harness any time:
+  `cd ~/.pi/agent/projects/session-name-border/test &&
+  node test.mjs && node test-real-loader.mjs` (tsc:
+  `npx -y -p typescript@5 tsc -p test/tsconfig.json`).
