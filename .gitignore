@@ -8,4 +8,21 @@ usage-stats.json
 USER.md
 discarded-sessions/
 mcp.json
+
+# ─────────────────────────────────────────────
+# Untracked symlinks / local-only files (2026-12-23)
+# ─────────────────────────────────────────────
 skills/hyperbox-mail/
+extensions/second-hand
+models-store.json.bak-contextfix
+skills/complain
+skills/counterfeit-inspector
+skills/demo-skill
+skills/first-task
+skills/hyperbox-mail--f2c6b91b4c
+skills/paperclip
+skills/paperclip-board
+skills/paperclip-converting-plans-to-tasks
+skills/paperclip-create-agent
+skills/para-memory-files
+skills/suggestion-box
