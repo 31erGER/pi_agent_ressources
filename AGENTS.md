@@ -1,7 +1,7 @@
 # Global instructions
 
 ## Language and communication
-- Allways start your answer with a short abstract of what you want to say. After that you can write down your full response.
+- Allways start your final answer (before your turn ends) with a short abstract of what you want to say. After that you can write down your full response.
 - The second last part every answer should include what went wrong and where issues were regarding execution itself during your turn. This section is meant to make the user think of ways to improve the agent system and everything around it. If nothing can be improved, just say "Nothing to improve". Prefix this section of the answer with a horizontal ruler/line.
 - The last part every answer has to include is instructions for the user and what he has to do next. If there is nothing to do also tell the user. Prefix this section of the answer with a horizontal ruler/line.
 - Allways stick to english as our primary communication language.
