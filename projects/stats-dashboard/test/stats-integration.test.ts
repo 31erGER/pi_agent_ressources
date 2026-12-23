@@ -21,13 +21,28 @@
  *    exactly once on the REAL AgentSession.prototype (idempotent second install)
  *    and the store lastUsed → formatDateTime flow behind the "last" column.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as assert from "node:assert";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-const INSTALL = "/home/julian/.pi/agent/install/releases/1.5.0/node_modules";
+// Resolve the ACTIVE pi release at run time (same strategy as pi-ext-loadtest.mjs):
+// `pi --version`, falling back to the highest version dir under install/releases.
+// `pi update` prunes old release dirs, so a hardcoded version path rots over time.
+const RELEASES = path.join(os.homedir(), ".pi/agent/install/releases");
+function activeRelease(): string {
+  const out = spawnSync("pi", ["--version"], { encoding: "utf8" });
+  const m = (out.stdout ?? "").match(/\d+\.\d+\.\d+/);
+  if (m && fs.existsSync(path.join(RELEASES, m[0]))) return m[0];
+  const dirs = fs
+    .readdirSync(RELEASES)
+    .filter((d) => /^\d+\.\d+\.\d+$/.test(d))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  assert.ok(dirs.length > 0, `no pi release found under ${RELEASES}`);
+  return dirs[dirs.length - 1];
+}
+const INSTALL = path.join(RELEASES, activeRelease(), "node_modules");
 const EXT_PATH = path.join(os.homedir(), ".pi/agent/extensions/stats.ts");
 
 // v1.1: isolate the global usage store in a temp file for this test run
