@@ -18,6 +18,19 @@
  * again, so nuking / deleting / restoring / resuming sessions cannot affect
  * the total.
  *
+ * Second data source (display-only, never written into the ledger):
+ * Paperclip's HTTP API, polled in the background while tui is up. Paperclip
+ * launches pi with --no-extensions and an ephemeral PI_CODING_AGENT_DIR, so
+ * those runs never reach the ledger; Paperclip's own usage receipts are the
+ * source of truth for them (pi adapters only — non-pi agent rows are
+ * excluded, orphan rows of deleted agents are counted). Config: one
+ * user-editable file, token-counter-ledger/paperclip.json (or env
+ * PI_TOKEN_COUNTER_PAPERCLIP_CONFIG), re-read on every poll — moving or
+ * reconfiguring Paperclip self-heals on the next poll, no pi restart.
+ * Every failure mode degrades to a dim "paperclip:<reason>" footer marker
+ * (offline / auth / api<status> / parse / config) and can never affect the
+ * (global) segment or throw into pi's event handlers.
+ *
  * Notes:
  *   - Recording happens in all modes (tui + rpc) and is independent of the
  *     display toggle: /token-counter only hides/shows the footer line.
@@ -34,6 +47,11 @@
 
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { appendUsage, seedIfNeeded, sumLedger, type Totals } from "./token-counter-ledger/ledger.ts";
+import {
+  fetchPaperclipTotals,
+  loadPaperclipConfig,
+  type PaperclipResult,
+} from "./token-counter-ledger/paperclip.ts";
 
 const STATUS_KEY = "global_tokens";
 const RESCAN_INTERVAL_MS = 5_000; // pick up appends from other pi processes
@@ -56,8 +74,28 @@ export default function (pi: ExtensionAPI) {
   let lastText = "";
   let lastTheme: Theme | undefined;
 
-  const statusText = (): string =>
-    `Σ↑${formatTokens(totals.input)} Σ↓${formatTokens(totals.output)} (global)`;
+  // --- Paperclip segment (display-only; never touches the ledger) ---
+  let paperclipLast: PaperclipResult | null = null; // null = not yet polled
+  let paperclipConfigInvalid = false; // config file present but invalid
+  let paperclipDisabled = false; // enabled:false → no segment at all
+  let paperclipDue = 0; // no new polls before this timestamp
+  let paperclipInFlight = false;
+  let paperclipPending = false;
+  let paperclipLastMarker = ""; // transition-only console logging
+
+  const statusText = (): string => {
+    const base = `Σ↑${formatTokens(totals.input)} Σ↓${formatTokens(totals.output)} (global)`;
+    if (paperclipDisabled) return base;
+    if (paperclipConfigInvalid) return `${base} · paperclip:config`;
+    if (!paperclipLast) return base; // first poll not finished yet
+    if (paperclipLast.ok)
+      return `${base} · Σ↑${formatTokens(paperclipLast.input)} Σ↓${formatTokens(paperclipLast.output)} (paperclip)`;
+    const marker =
+      paperclipLast.reason === "api" && typeof paperclipLast.status === "number"
+        ? `api${paperclipLast.status}`
+        : paperclipLast.reason;
+    return `${base} · paperclip:${marker}`;
+  };
 
   const applyStatus = (): void => {
     const ctx = activeCtx;
@@ -74,9 +112,81 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.setStatus(STATUS_KEY, theme.fg("dim", text));
   };
 
+  // Poll Paperclip's usage API when due. Display-only: every failure just
+  // changes the dim footer segment; nothing here may throw into pi's event
+  // handlers. The config file is re-read on every call, so moving or
+  // reconfiguring Paperclip self-heals on the next poll without a pi restart.
+  const maybePollPaperclip = (): void => {
+    try {
+      const { config, invalid } = loadPaperclipConfig();
+      if (invalid) {
+        if (!paperclipConfigInvalid) {
+          paperclipConfigInvalid = true;
+          applyStatus();
+        }
+        return;
+      }
+      if (paperclipConfigInvalid) {
+        paperclipConfigInvalid = false;
+        applyStatus();
+      }
+      if (!config || !config.enabled) {
+        if (!paperclipDisabled) {
+          paperclipDisabled = true;
+          applyStatus();
+        }
+        return;
+      }
+      if (paperclipDisabled) paperclipDisabled = false;
+
+      const now = Date.now();
+      if (now < paperclipDue) return; // interval not due yet
+      if (paperclipInFlight) {
+        paperclipPending = true; // coalesce; re-check when the in-flight poll settles
+        return;
+      }
+      paperclipInFlight = true;
+      paperclipDue = now + config.pollMs;
+      const gen = generation; // discard stale results after a session switch
+      fetchPaperclipTotals(config)
+        .then((result) => {
+          paperclipInFlight = false;
+          paperclipLast = result;
+          const marker = result.ok ? "ok" : result.reason;
+          if (marker !== paperclipLastMarker) {
+            paperclipLastMarker = marker;
+            if (!result.ok)
+              console.error(
+                `[token-counter] paperclip segment: ${result.reason}${
+                  result.reason === "api" && result.status ? ` (HTTP ${result.status})` : ""
+                } — global counter unaffected`,
+              );
+          }
+          if (gen === generation) applyStatus();
+          if (paperclipPending) {
+            paperclipPending = false;
+            maybePollPaperclip();
+          }
+        })
+        .catch(() => {
+          // belt and braces: fetchPaperclipTotals never throws by contract
+          paperclipInFlight = false;
+          paperclipLast = { ok: false, reason: "offline" };
+          if (gen === generation) applyStatus();
+          if (paperclipPending) {
+            paperclipPending = false;
+            maybePollPaperclip();
+          }
+        });
+    } catch {
+      // config read / bookkeeping must never break the ledger tick
+    }
+  };
+
   // Re-read the ledger and refresh the footer line. Rescans are coalesced:
   // one in-flight at a time, at most one queued.
   const scanNow = (): void => {
+    maybePollPaperclip(); // display-only; self-contained try/catch + gating
     if (scanInFlight) {
       scanPending = true;
       return;
@@ -152,6 +262,8 @@ export default function (pi: ExtensionAPI) {
       stopInterval();
       return;
     }
+    paperclipLast = null;
+    paperclipDue = 0; // first poll runs with this session's scan
     scanNow();
     startInterval();
   });
@@ -167,6 +279,13 @@ export default function (pi: ExtensionAPI) {
       activeCtx = undefined;
       lastText = "";
       lastTheme = undefined;
+      paperclipLast = null;
+      paperclipConfigInvalid = false;
+      paperclipDisabled = false;
+      paperclipDue = 0;
+      paperclipInFlight = false;
+      paperclipPending = false;
+      paperclipLastMarker = "";
       ctx.ui.setStatus(STATUS_KEY, undefined);
     }
   });

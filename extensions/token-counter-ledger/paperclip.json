@@ -1,0 +1,7 @@
+{
+  "baseUrl": "http://127.0.0.1:3100",
+  "pollMs": 30000,
+  "timeoutMs": 5000,
+  "token": null,
+  "enabled": true
+}

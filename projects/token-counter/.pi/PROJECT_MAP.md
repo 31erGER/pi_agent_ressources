@@ -8,21 +8,23 @@
 
 ## Core Directories
 - `/home/julian/.pi/agent/extensions/` — global extensions (`token-counter.ts` = the only extension file we change)
-- `/home/julian/.pi/agent/extensions/token-counter-ledger/` — helper module dir (NOT an extension: no index.ts, pi discovery skips it)
+- `/home/julian/.pi/agent/extensions/token-counter-ledger/` — helper modules (NOT an extension: no index.ts, pi discovery skips it): `ledger.ts`, `paperclip.ts`, user config `paperclip.json`
 - `/home/julian/.pi/agent/projects/token-counter/` — project root for this work (`.pi/PLAN.md`, `.pi/LOG.md`, `test/`)
-- `/home/julian/.pi/agent/sessions/<cwd-slug>/<timestamp>_<uuid>.jsonl` — session files (seed source only)
-- `/home/julian/.pi/agent/discarded-sessions/` — nuke fallback dir (`trash`/trash-cli NOT installed on this machine); also a seed source
-- `/home/julian/.pi/agent/token-ledger.jsonl` — NEW append-only ledger, one line per GPU call (runtime data, created at first run)
+- `/home/julian/.pi/agent/token-ledger.jsonl` — append-only ledger, one line per pi call (runtime data)
+- `/home/julian/projects/internal/paperclip/` — Paperclip repo (read-only for this project; local server `127.0.0.1:3100`, `local_trusted` = no auth from loopback)
 
 ## Domain-to-Path Mapping
-- "global token counter" → `extensions/token-counter.ts` (event handlers append ledger lines; footer shows ledger sum)
+- "global token counter" → `extensions/token-counter.ts` (event handlers append ledger lines; footer shows ledger sum + paperclip segment)
 - "count at the source" → events `turn_end` / `session_compact` / `session_tree` (usage verified in pi's `dist/core/extensions/types.d.ts`)
 - "one-time seed" → `seedIfNeeded()` in `extensions/token-counter-ledger/ledger.ts` (scans sessions/ + discarded-sessions/ exactly once)
-- "usage semantics" → `usageOf()` in `ledger.ts` (assistant message.usage + compaction/branch_summary/usage entries — unchanged from old scanner)
-- "nuke / nuke-exit session" → `extensions/nuke-session.ts` (NOT modified in this design; nuking can no longer affect the counter)
+- "usage semantics" → `usageOf()` in `ledger.ts` (assistant message.usage + compaction/branch_summary/usage entries)
+- "paperclip segment" → `extensions/token-counter-ledger/paperclip.ts` (API poller: `/api/companies` → per company `/agents` [pi filter] + `/costs/by-agent?period=all`; config `paperclip.json`)
+- "paperclip pi receipts" → paperclip server: `server/src/routes/costs.ts` (`byAgent`, `period=all`), `packages/paperclip-runner/src/drivers/acpx/pi-acp-runtime.ts` (usage receipts, `--no-extensions` launch)
+- "nuke / nuke-exit session" → `extensions/nuke-session.ts` (NOT modified)
 
 ## Verification Commands
-- All tests: `cd /home/julian/.pi/agent/projects/token-counter && node --test test/ 2>&1 | tail -20`
-- Single test file: `cd /home/julian/.pi/agent/projects/token-counter && node --test test/token-ledger.test.ts 2>&1 | tail -20`
+- All tests: `cd /home/julian/.pi/agent/projects/token-counter && node --test test/ 2>&1 | tail -30`
+- Single test file: `cd /home/julian/.pi/agent/projects/token-counter && node --test test/paperclip.test.ts 2>&1 | tail -30`
+- Paperclip live smoke: `node -e 'import("/home/julian/.pi/agent/extensions/token-counter-ledger/paperclip.ts").then(async m=>console.log(await m.fetchPaperclipTotals(m.loadPaperclipConfig().config)))'`
 - Ledger sanity: `jq -c . /home/julian/.pi/agent/token-ledger.jsonl | tail -5`
 - Extension loads cleanly: start `pi` in any project (no "valid factory function" errors; footer shows Σ totals)
