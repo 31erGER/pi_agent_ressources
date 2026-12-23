@@ -26,8 +26,10 @@ import turnStatsExt, {
   formatDuration,
   formatLiveLine,
   formatNumber,
+  messageStats,
   formatTurnLine,
   liveStats,
+  SlidingOutputRate,
   startTurn,
   tokensPerSec,
 } from "../../../extensions/turn-stats.ts";
@@ -189,6 +191,54 @@ const T1 = Date.parse("2025-11-03T14:32:05.000Z"); // T0 + 42.3s later? -> 65s; 
   check("liveStats: negative elapsed clamped, tps 0", s2.elapsedMs === 0 && s2.tokensPerSec === 0 && s2.output === 207);
 }
 
+// SlidingOutputRate (v4)
+{
+  const w = new SlidingOutputRate(5000);
+  check("speed: first sample -> 0", w.rate(0, 0) === 0);
+  w.rate(2500, 50);
+  const r = w.rate(5000, 150);
+  check("speed: full 5s window rate = delta / span", Math.abs(r - 30) < 1e-9, String(r));
+  // cutoff 1000 prunes the t=0 sample; remaining span 3.5s, delta 200
+  const r2 = w.rate(6000, 250);
+  check("speed: prunes samples older than the window",
+    Math.abs(r2 - 200 / 3.5) < 1e-9, String(r2));
+  // an idle stretch with constant output yields ~0, not a turn-average
+  w.reset();
+  w.rate(9000, 0);
+  for (let t = 9250; t <= 20_000; t += 250) w.rate(t, 0);
+  check("speed: idle window -> 0", w.rate(20_250, 0) === 0);
+  w.rate(20_500, 40);
+  // a burst is honestly diluted while the window still holds the idle zeros:
+  // (65 - 0) over the 5s span -> 13 tok/s, converging to the true rate as
+  // the idle samples age out of the window.
+  check("speed: burst after idle diluted across window span",
+    Math.abs(w.rate(21_000, 65) - 65 / 5) < 1e-9);
+  // steady stream of 12 tok per 250 ms tick = 48 tok/s; once only steady
+  // samples remain in the window the rate converges to exactly 48.
+  for (let t = 21_250; t <= 26_000; t += 250) w.rate(t, 65 + ((t - 21_000) / 250) * 12);
+  const steady = w.rate(26_250, 317); // window now spans 21_250..26_250, all steady
+  check("speed: steady state converges to true rate",
+    Math.abs(steady - 48) < 1e-9, String(steady));
+  w.reset();
+  check("speed: reset -> next sample 0, then measurable",
+    w.rate(30_000, 0) === 0 && w.rate(30_100, 10) === 100);
+}
+
+// liveStats with sliding window (v4)
+{
+  const t = startTurn(T0);
+  addUsage(t, { input: 1000, output: 200 });
+  const w = new SlidingOutputRate(5000);
+  const s1 = liveStats(t, T0 + 1000, null, w);
+  const s2 = liveStats(t, T0 + 4000, { output: 100 }, w);
+  check("liveStats(window): tps from window rate, not turn elapsed",
+    s1.tokensPerSec === 0 && s2.elapsedMs === 4000 && Math.abs(s2.tokensPerSec - 100 / 3) < 1e-9,
+    JSON.stringify([s1, s2]));
+  const legacy = liveStats(t, T0 + 4000, { output: 100 });
+  check("liveStats(no window): legacy turn-average tps unchanged",
+    Math.abs(legacy.tokensPerSec - 300 / 4) < 1e-9, String(legacy.tokensPerSec));
+}
+
 // formatLiveLine (v2)
 {
   const line = formatLiveLine({ elapsedMs: 12_400, input: 12_340, output: 567, tokensPerSec: 45.7 });
@@ -230,6 +280,20 @@ const T1 = Date.parse("2025-11-03T14:32:05.000Z"); // T0 + 42.3s later? -> 65s; 
   check("thinkingStats: negative duration clamped", thinkingStats(T0, T0 - 5, 3, null).durationMs === 0);
 }
 
+// messageStats (v6: stats of the assistant message the thinking belonged to)
+{
+  const ms = messageStats(T0, T0 + 18_200, { input: 12_340, output: 567 },
+    [{ type: "thinking" }, { type: "text" }, { type: "toolCall" }, { type: "toolCall" }]);
+  check("messageStats: duration + usage + toolCall count",
+    ms.messageDurationMs === 18_200 && ms.messageInput === 12_340 && ms.messageOutput === 567 && ms.toolCalls === 2,
+    JSON.stringify(ms));
+  const noUsage = messageStats(T0, T0 + 5_000, undefined, undefined);
+  check("messageStats: no usage/content -> tokens omitted, toolCalls 0",
+    noUsage.messageDurationMs === 5_000 && noUsage.messageInput === undefined && noUsage.messageOutput === undefined && noUsage.toolCalls === 0,
+    JSON.stringify(noUsage));
+  check("messageStats: negative duration clamped", messageStats(T0, T0 - 1, null, []).messageDurationMs === 0);
+}
+
 // formatThinkingLine (v3)
 {
   check("formatThinkingLine: exact tokens",
@@ -244,6 +308,15 @@ const T1 = Date.parse("2025-11-03T14:32:05.000Z"); // T0 + 42.3s later? -> 65s; 
   check("formatThinkingLine: sub-second",
     formatThinkingLine({ durationMs: 900, tokens: 12, estimated: false, truncated: false }) ===
       "🧠 thought <1s · 12 thinking tok");
+  check("formatThinkingLine: message stats appended when present",
+    formatThinkingLine({ durationMs: 12_400, tokens: 1234, estimated: true, truncated: false,
+      messageDurationMs: 18_200, messageInput: 12_340, messageOutput: 567, toolCalls: 2 }) ===
+      "🧠 thought 12.4s · ≈1,234 thinking tok · msg 18.2s · ↑ 12,340 in · ↓ 567 out · 2 tool calls",
+    formatThinkingLine({ durationMs: 12_400, tokens: 1234, estimated: true, truncated: false,
+      messageDurationMs: 18_200, messageInput: 12_340, messageOutput: 567, toolCalls: 2 }));
+  check("formatThinkingLine: message duration only, no usage/tool calls",
+    formatThinkingLine({ durationMs: 8_200, tokens: null, estimated: false, truncated: true, messageDurationMs: 9_000 }) ===
+      "🧠 thought 8.2s · truncated · msg 9.0s");
 }
 
 // ── Part 2: integration with a mock ExtensionAPI ─────────────────────────────
@@ -517,8 +590,18 @@ const theme = {
   await sleep(30);
   check("thinking: nothing appended while thinking runs", pi.entries.length === 0);
   await fire(pi, "message_update", thinkEnd("x".repeat(400)));
+  // v5: buffered at thinking_end — appending now would render above the
+  // streaming assistant message; the statement is flushed after message_end.
+  check("thinking: buffered at thinking_end (nothing appended yet)", pi.entries.length === 0, JSON.stringify(pi.entries));
+  await fire(pi, "message_end", { message: { role: "assistant", usage: { input: 1000, output: 50 }, content: [{ type: "toolCall" }] } });
+  await sleep(20);
   const th = pi.entries[0];
-  check("thinking: one statement right after thinking ends", pi.entries.length === 1 && th?.customType === "turn-thinking",
+  const thMsg = th?.data as { messageDurationMs?: number; messageInput?: number; messageOutput?: number; toolCalls?: number } | undefined;
+  check("thinking: flushed entry carries the message's stats (duration/in/out/tool calls)",
+    !!thMsg && thMsg.messageDurationMs != null && thMsg.messageDurationMs >= 0 &&
+    thMsg.messageInput === 1000 && thMsg.messageOutput === 50 && thMsg.toolCalls === 1,
+    JSON.stringify(thMsg));
+  check("thinking: one statement flushed after message_end", pi.entries.length === 1 && th?.customType === "turn-thinking",
     JSON.stringify(pi.entries));
   const thData = th?.data as { durationMs: number; tokens: number | null; estimated: boolean; truncated: boolean } | undefined;
   check("thinking: statement has duration >= 30ms and estimated tokens 100",
@@ -526,8 +609,12 @@ const theme = {
     JSON.stringify(thData));
 
   // exact tokens: provider already reported usage.reasoning on the partial
+  await fire(pi, "message_start", { message: { role: "assistant" } });
   await fire(pi, "message_update", thinkStart);
   await fire(pi, "message_update", thinkEnd("y".repeat(800), { input: 10, output: 5, reasoning: 777 }));
+  check("thinking: second block also buffered at thinking_end", pi.entries.length === 1, String(pi.entries.length));
+  await fire(pi, "message_end", { message: { role: "assistant" } });
+  await sleep(20);
   const th2 = pi.entries[1]?.data as { tokens: number | null; estimated: boolean } | undefined;
   check("thinking: exact usage.reasoning preferred over estimate",
     pi.entries.length === 2 && th2?.tokens === 777 && th2.estimated === false,
@@ -536,8 +623,10 @@ const theme = {
   // truncated block: thinking_start, then message_end without thinking_end
   await fire(pi, "message_start", { message: { role: "assistant" } });
   await fire(pi, "message_update", thinkStart);
-  await fire(pi, "message_end", { message: { role: "assistant" } });
-  const th3 = pi.entries[2]?.data as { truncated: boolean; tokens: number | null } | undefined;
+  await fire(pi, "message_end", { message: { role: "assistant", usage: { input: 10, output: 3 } } });
+  await sleep(20);
+  const th3 = pi.entries[2]?.data as { truncated: boolean; tokens: number | null; messageInput?: number; messageOutput?: number } | undefined;
+  check("thinking: truncated entry also carries message stats", th3?.messageInput === 10 && th3?.messageOutput === 3, JSON.stringify(th3));
   check("thinking: truncated block -> statement with truncated flag, no tokens",
     pi.entries.length === 3 && th3?.truncated === true && th3.tokens === null,
     JSON.stringify(th3));
@@ -547,10 +636,14 @@ const theme = {
   await fire(pi, "message_update", thinkStart);
   await fire(pi, "message_start", { message: { role: "assistant" } });
   await fire(pi, "message_update", thinkEnd("z".repeat(400)));
+  await fire(pi, "message_end", { message: { role: "assistant" } });
+  await sleep(20);
   check("thinking: span reset across message_start (no leak)", pi.entries.length === 3, String(pi.entries.length));
 
   // stray thinking_end without a start: ignored
   await fire(pi, "message_update", thinkEnd("q".repeat(400)));
+  await fire(pi, "message_end", { message: { role: "assistant" } });
+  await sleep(20);
   check("thinking: stray thinking_end ignored", pi.entries.length === 3, String(pi.entries.length));
 
   // non-assistant message_update: ignored
@@ -558,9 +651,39 @@ const theme = {
   check("thinking: non-assistant message_update ignored", pi.entries.length === 3, String(pi.entries.length));
 
   await fire(pi, "agent_settled", { aborted: false });
-  check("thinking: turn still settled cleanly (widget cleared, no turn entry without usage)",
-    pi.widgetCalls.some((c) => c.value === undefined) && pi.entries.every((e) => e.customType === "turn-thinking"),
+  check("thinking: turn still settled cleanly (widget cleared; turn entry present since usage was given)",
+    pi.widgetCalls.some((c) => c.value === undefined) &&
+    pi.entries.every((e) => e.customType === "turn-thinking" || e.customType === "turn-stats"),
     JSON.stringify(pi.entries.map((e) => e.customType)));
+}
+
+{ // agent_settled flushes pending synchronously (timer not yet fired)
+  const pi = makeMockPi(true);
+  turnStatsExt(pi as never, { tickMs: 5 });
+  await fire(pi, "agent_start", {});
+  await fire(pi, "message_start", { message: { role: "assistant" } });
+  await fire(pi, "message_update", { message: { role: "assistant" }, assistantMessageEvent: { type: "thinking_start", contentIndex: 0, partial: {} } });
+  await fire(pi, "message_update", { message: { role: "assistant" }, assistantMessageEvent: { type: "thinking_end", contentIndex: 0, content: "x".repeat(400), partial: {} } });
+  await fire(pi, "message_end", { message: { role: "assistant" } });
+  check("thinking: still buffered before settle (timer pending)", pi.entries.length === 0, String(pi.entries.length));
+  await fire(pi, "agent_settled", { aborted: false });
+  check("thinking: agent_settled flushes pending synchronously",
+    pi.entries.length === 1 && pi.entries[0]?.customType === "turn-thinking", JSON.stringify(pi.entries));
+  await sleep(20);
+  check("thinking: no duplicate after the cancelled timer would have fired", pi.entries.length === 1, String(pi.entries.length));
+}
+
+{ // session_shutdown drops pending statements and cancels the flush timer
+  const pi = makeMockPi(true);
+  turnStatsExt(pi as never, { tickMs: 5 });
+  await fire(pi, "agent_start", {});
+  await fire(pi, "message_start", { message: { role: "assistant" } });
+  await fire(pi, "message_update", { message: { role: "assistant" }, assistantMessageEvent: { type: "thinking_start", contentIndex: 0, partial: {} } });
+  await fire(pi, "message_update", { message: { role: "assistant" }, assistantMessageEvent: { type: "thinking_end", contentIndex: 0, content: "x".repeat(400), partial: {} } });
+  await fire(pi, "message_end", { message: { role: "assistant" } });
+  await fire(pi, "session_shutdown", { reason: "quit" });
+  await sleep(20);
+  check("thinking: session_shutdown drops pending statements", pi.entries.length === 0, JSON.stringify(pi.entries));
 }
 
 { // hasUI=false: no thinking statements
@@ -570,6 +693,8 @@ const theme = {
   await fire(pi, "message_start", { message: { role: "assistant" } });
   await fire(pi, "message_update", { message: { role: "assistant" }, assistantMessageEvent: { type: "thinking_start", contentIndex: 0, partial: {} } });
   await fire(pi, "message_update", { message: { role: "assistant" }, assistantMessageEvent: { type: "thinking_end", contentIndex: 0, content: "x".repeat(400), partial: {} } });
+  await fire(pi, "message_end", { message: { role: "assistant" } });
+  await sleep(20);
   await fire(pi, "agent_settled", { aborted: false });
   check("thinking: hasUI=false -> no entries", pi.entries.length === 0, JSON.stringify(pi.entries));
 }

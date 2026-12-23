@@ -1,6 +1,16 @@
 // Verify turn-stats.ts loads through pi's real extension loader (jiti).
 // Mirrors stats-dashboard/v15-loader-check.mjs; fails only on turn-stats problems.
-const INSTALL = "/home/julian/.pi/agent/install/releases/1.5.0/node_modules";
+// Resolve the newest installed release dynamically (releases are versioned dirs).
+const RELEASES_DIR = "/home/julian/.pi/agent/install/releases";
+const releases = (await import("node:fs").then((fs) =>
+  fs.readdirSync(RELEASES_DIR).filter((d) => /^\d+\.\d+\.\d+$/.test(d)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+));
+if (releases.length === 0) {
+  console.error("no pi releases found under", RELEASES_DIR);
+  process.exit(1);
+}
+const INSTALL = `${RELEASES_DIR}/${releases[releases.length - 1]}/node_modules`;
+console.log("using release:", releases[releases.length - 1]);
 const { createJiti } = await import(INSTALL + "/jiti/lib/jiti.mjs");
 const jiti = createJiti(import.meta.url, { moduleCache: false });
 const { discoverAndLoadExtensions, getAgentDir } = await jiti.import("@earendil-works/pi-coding-agent");

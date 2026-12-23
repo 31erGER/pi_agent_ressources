@@ -229,3 +229,71 @@
   but date+time is simpler and locale-proof hand-rolled).
 - Use LOCAL time (as before via local getters), not `toISOString()` (UTC) —
   the line must match the user's wall clock.
+
+## 10. v5 — Thinking statement underneath the thinking block
+
+### 10.1 Human Requirement (Original Intent)
+> The thinking stats were printed above the thinking block after the
+> thinking was done. Print them after / underneath the thinking block
+> instead.
+
+### 10.2 Architecture & Data Flow
+- **Core Mechanism:** pi's `addCustomEntryToChat` splices any custom entry
+  appended while an assistant message is streaming BEFORE the streaming
+  message component, and extension handlers run before the interactive
+  handler clears `streamingComponent` — so appending at `thinking_end`
+  (or synchronously at `message_end`) always lands above the whole
+  assistant message. Statements are now computed at `thinking_end` but
+  buffered in `pendingThinking`; a `setTimeout(0)` scheduled on the
+  assistant `message_end` flushes them once the streaming component is
+  gone, landing underneath the message. `agent_settled` flushes
+  synchronously as a safety net; `session_shutdown` drops pending
+  statements and cancels the timer.
+- **Acceptance Criteria:**
+  1. Nothing appended at `thinking_end`; one `turn-thinking` entry per
+     thinking block, flushed after `message_end`, in block order.
+  2. Truncated blocks flush the same way; `hasUI=false` → no entries;
+     `session_shutdown` → pending dropped, no timer leak.
+  3. v1/v2/v4 behavior unchanged (87 tests green).
+
+### 10.3 Checklist (v5)
+- [x] **S1:** PLAN written (`.pi/PLAN.md`, baseline `2026-12-23_1246`)
+- [x] **S2:** RED — deferred-model thinking tests (83 passed, 4 failed)
+- [x] **S3:** GREEN — queue + `setTimeout(0)` flush (87 passed, 0 failed)
+- [x] **S4:** typecheck + loader-check — verify: clean
+
+### 10.4 Negative Knowledge (v5)
+- The statement lands below the whole assistant message, not strictly
+  glued under the thinking block (text/tool calls after thinking come
+  first). No extension API can insert inside a streaming message;
+  `registerMarkdownTransformer` on `assistant-thinking` is stateless
+  and would render inside the block.
+- Do not flush on the next `message_start` — a new streaming component
+  exists again by then.
+
+## 11. v6 — Thinking statement carries its message's stats
+
+### 11.1 Human Requirement (Original Intent)
+> The thought notification now appears after the response message or the
+> tool execution. Make the line more compatible with being after the
+> streaming message by also including related stats.
+
+### 11.2 Architecture & Data Flow
+- **Core Mechanism:** Keep the v5 deferred flush at `message_end`, but
+  attach the finished assistant message's own stats to each pending
+  thinking statement (`messageStats`: message duration from
+  `message_start` → `message_end`, `usage.input`/`usage.output`, and the
+  count of `toolCall` content blocks), guarded by a per-message sequence
+  number so stats never leak across messages. The renderer appends them:
+  `🧠 thought 12.4s · ≈1,234 thinking tok · msg 18.2s · ↑ 12,340 in · ↓ 567 out · 2 tool calls`.
+- **Acceptance Criteria:**
+  1. Flushed `turn-thinking` entries carry `messageDurationMs`,
+     `messageInput`, `messageOutput`, `toolCalls` for their own message
+     (truncated blocks included; omitted when no usage).
+  2. Pure `messageStats` / `formatThinkingLine` behavior unit-tested;
+     94 tests green, typecheck + loader clean.
+
+### 11.3 Checklist (v6)
+- [x] **S1:** RED — messageStats + enriched-line tests
+- [x] **S2:** GREEN — message stats attached at `message_end`
+- [x] **S3:** typecheck + loader-check — verify: clean

@@ -35,6 +35,13 @@
  * session_shutdown — the ticker interval is always stopped, so it can never
  * keep the process alive.
  *
+ * v4 — sliding-window speed: the live widget's tok/s is no longer the turn
+ * average (output / whole elapsed time) but a sliding window of the last
+ * SPEED_WINDOW_MS (5 s): delta of cumulative output tokens over the window
+ * span. It reuses the existing 250 ms ticker (one sample per tick, ~20
+ * samples kept), so there is no extra timer or meaningful cost. The finished
+ * turn line in the chat keeps the full-turn average.
+ *
  * v3 — thinking statement: right after each thinking block ends (pi-ai
  * stream events thinking_start/thinking_end on message_update) a dim chat
  * entry (custom type "turn-thinking", LLM-invisible) reports how long the
@@ -46,6 +53,15 @@
  * estimate (house chars/4 heuristic) of the block's full text, marked with
  * "≈". A thinking block cut off by an abort gets a "truncated" statement
  * with the duration only.
+ *
+ * v5 — statement below the thinking block: pi inserts any custom entry
+ * appended while an assistant message is streaming BEFORE the streaming
+ * message component, so appending at thinking_end renders above the whole
+ * assistant message. Statements are therefore buffered at thinking_end and
+ * flushed with a setTimeout(0) after the assistant message_end (when the
+ * streaming component is gone), landing underneath the message instead.
+ * agent_settled flushes synchronously as a safety net; session_shutdown
+ * drops pending statements and cancels the timer.
  *
  * Auto-loaded from ~/.pi/agent/extensions/. Pure core (startTurn/addUsage/
  * finishTurn/liveStats/formatters) is exported and unit-tested in
@@ -180,11 +196,51 @@ export interface LiveTurnStats {
   tokensPerSec: number;
 }
 
-export function liveStats(t: TurnTracker, now: number, live: TurnUsageLike | null = null): LiveTurnStats {
+/** Default sliding-window length for the live tok/s (v4). */
+export const SPEED_WINDOW_MS = 5000;
+
+/**
+ * Sliding-window output-token rate (v4).
+ *
+ * Samples (time, cumulative output tokens) are pushed via rate(); samples
+ * older than the window are pruned and the rate is the delta over the span
+ * of the remaining samples. ~20 samples for a 5 s window at 250 ms ticks.
+ */
+export class SlidingOutputRate {
+  private samples: Array<{ t: number; out: number }> = [];
+  readonly windowMs: number;
+  constructor(windowMs: number = SPEED_WINDOW_MS) {
+    this.windowMs = windowMs;
+  }
+  reset(): void {
+    this.samples = [];
+  }
+  /** Record a sample at `now` with the cumulative output and return the window rate. */
+  rate(now: number, outputTokens: number): number {
+    this.samples.push({ t: now, out: outputTokens });
+    const cutoff = now - this.windowMs;
+    while (this.samples.length > 1 && this.samples[0].t < cutoff) this.samples.shift();
+    const first = this.samples[0];
+    const last = this.samples[this.samples.length - 1];
+    const spanMs = last.t - first.t;
+    if (spanMs <= 0) return 0;
+    return (last.out - first.out) / (spanMs / 1000);
+  }
+}
+
+export function liveStats(
+  t: TurnTracker,
+  now: number,
+  live: TurnUsageLike | null = null,
+  window?: SlidingOutputRate,
+): LiveTurnStats {
   const elapsedMs = Math.max(0, now - t.startedAt);
   const input = t.input + (live?.input ?? 0);
   const output = t.output + (live?.output ?? 0);
-  return { elapsedMs, input, output, tokensPerSec: elapsedMs <= 0 ? 0 : output / (elapsedMs / 1000) };
+  const tokensPerSec = window
+    ? window.rate(now, output) // v4: sliding-window speed
+    : elapsedMs <= 0 ? 0 : output / (elapsedMs / 1000);
+  return { elapsedMs, input, output, tokensPerSec };
 }
 
 /** The sticky one-line widget rendering of the turn in progress. */
@@ -203,6 +259,14 @@ export interface ThinkingStatsData {
   estimated: boolean;
   /** True when the block was cut off (abort) before its thinking_end. */
   truncated: boolean;
+  /** Stats of the assistant message the block belonged to (v6). The statement
+   *  is flushed after the message ends, so it carries the message's own
+   *  duration / tokens / tool calls to make the after-message placement
+   *  read as belonging to that message. */
+  messageDurationMs?: number;
+  messageInput?: number;
+  messageOutput?: number;
+  toolCalls?: number;
 }
 
 /** House token heuristic (pi core's estimateTokens: ceil(chars / 4)). */
@@ -223,11 +287,33 @@ export function thinkingStats(
   return { durationMs, tokens: null, estimated: false, truncated };
 }
 
+/** Stats of one assistant message, for the thinking statement flushed after it (v6). */
+export function messageStats(
+  startedAt: number,
+  endedAt: number,
+  usage: TurnUsageLike | null | undefined,
+  content: unknown,
+): Pick<ThinkingStatsData, "messageDurationMs" | "messageInput" | "messageOutput" | "toolCalls"> {
+  const toolCalls = Array.isArray(content)
+    ? content.filter((c) => (c as { type?: unknown })?.type === "toolCall").length
+    : 0;
+  return {
+    messageDurationMs: Math.max(0, endedAt - startedAt),
+    ...(usage ? { messageInput: usage.input ?? 0, messageOutput: usage.output ?? 0 } : {}),
+    toolCalls,
+  };
+}
+
 /** The one-line chat rendering of a finished thinking block. */
-export function formatThinkingLine(s: Pick<ThinkingStatsData, "durationMs" | "tokens" | "estimated" | "truncated">): string {
+export function formatThinkingLine(s: Pick<ThinkingStatsData, "durationMs" | "tokens" | "estimated" | "truncated" | "messageDurationMs" | "messageInput" | "messageOutput" | "toolCalls">): string {
   const parts = [`🧠 thought ${formatDuration(s.durationMs)}`];
   if (s.tokens != null) parts.push(`${s.estimated ? "≈" : ""}${formatNumber(s.tokens)} thinking tok`);
   if (s.truncated) parts.push("truncated");
+  if (s.messageDurationMs != null) parts.push(`msg ${formatDuration(s.messageDurationMs)}`);
+  if (s.messageInput != null || s.messageOutput != null) {
+    parts.push(`↑ ${formatNumber(s.messageInput ?? 0)} in · ↓ ${formatNumber(s.messageOutput ?? 0)} out`);
+  }
+  if (s.toolCalls) parts.push(`${s.toolCalls} tool call${s.toolCalls === 1 ? "" : "s"}`);
   return parts.join(" · ");
 }
 
@@ -236,12 +322,16 @@ export function formatThinkingLine(s: Pick<ThinkingStatsData, "durationMs" | "to
 export interface TurnStatsOptions {
   /** Ticker interval for the live widget (tests use small values). Default 250 ms. */
   tickMs?: number;
+  /** Sliding window for the live tok/s (v4). Default 5000 ms. */
+  speedWindowMs?: number;
 }
 
 const DEFAULT_TICK_MS = 250;
 
 export default function (pi: ExtensionAPI, options: TurnStatsOptions = {}): void {
   const tickMs = options.tickMs ?? DEFAULT_TICK_MS;
+  /** Sliding-window tok/s for the live widget (v4); reset per turn. */
+  const speedWindow = new SlidingOutputRate(options.speedWindowMs);
 
   /** Currently tracked turn, or null when idle. */
   let turn: TurnTracker | null = null;
@@ -249,23 +339,53 @@ export default function (pi: ExtensionAPI, options: TurnStatsOptions = {}): void
   let liveUsage: TurnUsageLike | null = null;
   /** Start time of the in-flight thinking block, or null (v3). */
   let thinkingStartedAt: number | null = null;
+  /** Finished thinking statements waiting for the message to end (v5). */
+  let pendingThinking: Array<{ ctx: ExtensionContext; data: ThinkingStatsData; seq: number }> = [];
+  /** Start time of the in-flight assistant message (v6). */
+  let messageStartedAt: number | null = null;
+  /** Monotonic id of the in-flight assistant message (v6). */
+  let messageSeq = 0;
+  let thinkingFlushTimer: ReturnType<typeof setTimeout> | null = null;
   let ticker: ReturnType<typeof setInterval> | null = null;
   let lastCtx: ExtensionContext | null = null;
   let lastLine: string | null = null;
 
   const refresh = (ctx: ExtensionContext): void => {
     if (!turn || !ctx.hasUI) return;
-    const line = formatLiveLine(liveStats(turn, Date.now(), liveUsage));
+    const line = formatLiveLine(liveStats(turn, Date.now(), liveUsage, speedWindow));
     if (line !== lastLine) { // don't re-set the widget unless something changed
       lastLine = line;
       ctx.ui.setWidget(WIDGET_KEY, [line]);
     }
   };
 
-  /** Append the thinking statement for one finished block (v3). */
-  const emitThinking = (ctx: ExtensionContext, stats: Omit<ThinkingStatsData, "startedAt" | "finishedAt">, startedAt: number, finishedAt: number): void => {
-    if (!ctx.hasUI) return; // print/json mode: no chat transcript to render into
-    pi.appendEntry(THINKING_TYPE, { startedAt, finishedAt, ...stats });
+  /** Buffer the thinking statement for one finished block (v5). */
+  const queueThinking = (ctx: ExtensionContext, stats: Omit<ThinkingStatsData, "startedAt" | "finishedAt">, startedAt: number, finishedAt: number): void => {
+    pendingThinking.push({ ctx, data: { startedAt, finishedAt, ...stats }, seq: messageSeq });
+  };
+
+  /** Append all buffered thinking statements, in block order (v5). */
+  const flushThinking = (): void => {
+    if (thinkingFlushTimer) {
+      clearTimeout(thinkingFlushTimer);
+      thinkingFlushTimer = null;
+    }
+    if (pendingThinking.length === 0) return;
+    const pending = pendingThinking;
+    pendingThinking = [];
+    for (const { ctx, data } of pending) {
+      if (!ctx.hasUI) continue; // print/json mode: no chat transcript to render into
+      pi.appendEntry(THINKING_TYPE, data);
+    }
+  };
+
+  /** Schedule the deferred flush (once) for after the current message ends. */
+  const scheduleFlushThinking = (): void => {
+    if (thinkingFlushTimer || pendingThinking.length === 0) return;
+    thinkingFlushTimer = setTimeout(() => {
+      thinkingFlushTimer = null;
+      flushThinking();
+    }, 0);
   };
 
   const startTicker = (ctx: ExtensionContext): void => {
@@ -293,6 +413,9 @@ export default function (pi: ExtensionAPI, options: TurnStatsOptions = {}): void
       turn = startTurn(Date.now());
       liveUsage = null;
       thinkingStartedAt = null;
+      pendingThinking = [];
+      messageStartedAt = null;
+      speedWindow.reset();
       startTicker(ctx);
     }
   });
@@ -306,6 +429,8 @@ export default function (pi: ExtensionAPI, options: TurnStatsOptions = {}): void
     if (m && m.role === "assistant") {
       liveUsage = m.usage ?? null;
       thinkingStartedAt = null; // a new model call never inherits a thinking span
+      messageStartedAt = Date.now();
+      messageSeq++;
     }
   });
 
@@ -327,7 +452,7 @@ export default function (pi: ExtensionAPI, options: TurnStatsOptions = {}): void
         // usage.reasoning is normally only set from the provider's FINAL usage
         // chunk, so prefer it when present and otherwise estimate from the
         // block's full text (carried by the thinking_end event).
-        emitThinking(ctx, thinkingStats(startedAt, finishedAt, m.usage?.reasoning ?? null, se.content), startedAt, finishedAt);
+        queueThinking(ctx, thinkingStats(startedAt, finishedAt, m.usage?.reasoning ?? null, se.content), startedAt, finishedAt);
       }
     }
   });
@@ -344,14 +469,23 @@ export default function (pi: ExtensionAPI, options: TurnStatsOptions = {}): void
         const startedAt = thinkingStartedAt;
         const finishedAt = Date.now();
         thinkingStartedAt = null;
-        emitThinking(ctx, thinkingStats(startedAt, finishedAt, m.usage?.reasoning ?? null, null, true), startedAt, finishedAt);
+        queueThinking(ctx, thinkingStats(startedAt, finishedAt, m.usage?.reasoning ?? null, null, true), startedAt, finishedAt);
       }
+      // Attach this message's stats to its pending thinking statements so
+      // the line, flushed below the message, reads as belonging to it (v6).
+      const finishedAt = Date.now();
+      const msg = messageStats(messageStartedAt ?? finishedAt, finishedAt, m.usage, m.content);
+      for (const p of pendingThinking) if (p.seq === messageSeq) Object.assign(p.data, msg);
+      messageStartedAt = null;
+      // Flush below the (now finished) assistant message, not above it (v5).
+      scheduleFlushThinking();
     }
   });
 
   pi.on("agent_settled", (event, ctx) => {
     lastCtx = ctx;
     stopTicker(ctx);
+    flushThinking(); // safety net: streaming component is gone by now (v5)
     if (!turn) return;
     const t = turn;
     turn = null;
@@ -366,9 +500,16 @@ export default function (pi: ExtensionAPI, options: TurnStatsOptions = {}): void
   // not exit).
   pi.on("session_shutdown", (_event, ctx) => {
     stopTicker(ctx);
+    if (thinkingFlushTimer) {
+      clearTimeout(thinkingFlushTimer);
+      thinkingFlushTimer = null;
+    }
+    pendingThinking = [];
     turn = null;
     liveUsage = null;
     thinkingStartedAt = null;
+    messageStartedAt = null;
+    speedWindow.reset();
   });
 
   pi.registerEntryRenderer<ThinkingStatsData>(THINKING_TYPE, (entry, _opts, theme) => {
