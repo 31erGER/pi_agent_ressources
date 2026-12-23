@@ -17,6 +17,13 @@
  *   know when the session is waiting for you — in addition to the bell at
  *   turn end. The bell is the shared chime() from notify-on-settle.ts
  *   (dependency: keep that file, or the gate will not load).
+ *
+ *   The dialog is a custom ui.custom() component (ui.confirm paints its
+ *   whole message in one colour, so it cannot highlight parts): normal
+ *   text uses the theme's "text" colour, only the risky invocation in the
+ *   command is highlighted ("error" + bold) and only the currently
+ *   selected option (Yes/No) is highlighted ("accent"). If ui.custom is
+ *   unavailable the plain ui.confirm dialog is used as a fallback.
  *   In print/JSON mode no dialog (and no bell) is possible; the command is
  *   blocked instead.
  *
@@ -52,6 +59,7 @@
 
 import { chime as bell } from "./notify-on-settle.ts";
 import { trackExtensionRun } from "./stats.ts"; // global usage counter (stats extension)
+import { wrapTextWithAnsi } from "@earendil-works/pi-tui"; // ANSI-aware line wrapping for the dialog
 
 // Test seam: replace the bell in unit tests (keeps the suite silent).
 // Pass null to restore the real chime from notify-on-settle.ts.
@@ -175,8 +183,19 @@ function gitReason(sub: string, args: string[]): string | null {
   }
 }
 
-/** Returns a reason string if the command needs confirmation, otherwise null. */
-export function classify(command: string): string | null {
+/** A risky invocation found in a command: why it asks, and where it sits. */
+export interface RiskHit {
+  reason: string;
+  /** Start offset (inclusive) of the responsible invocation in the command. */
+  start: number;
+  /** End offset (exclusive) of the responsible invocation in the command. */
+  end: number;
+}
+
+/** First match wins (git is checked before rm, as before). The span covers the
+ *  whole responsible invocation — `git … <subcommand> <args>` or `rm <args>` —
+ *  so in a compound command only that part is highlighted, not the whole line. */
+export function findRisk(command: string): RiskHit | null {
   for (const m of command.matchAll(GIT_CALL)) {
     const sub = m[1].toLowerCase();
     // Split the rest of the line into words; strip quotes and brackets glued to them: `--hard)` -> `--hard`.
@@ -185,23 +204,157 @@ export function classify(command: string): string | null {
       .map((t) => t.replace(/^["'`({]+|["'`)}]+$/g, ""))
       .filter(Boolean);
     const reason = gitReason(sub, args);
-    if (reason) return reason;
+    if (!reason) continue;
+    // m[0] ends at the subcommand; m[2] is the lookahead rest of the segment.
+    // The leading separator char (if any) is not part of the invocation.
+    const start = m.index + (m[0].charAt(0) === "g" ? 0 : 1);
+    let end = m.index + m[0].length + m[2].length;
+    while (end > start && /\s/.test(command.charAt(end - 1))) end--;
+    return { reason, start, end };
   }
   for (const m of command.matchAll(RM_CALL)) {
     const args = m[1].split(/\s+/);
-    if (args.some((a) => /^-[A-Za-z]*[rR][A-Za-z]*$/.test(a) || a === "--recursive")) {
-      return "rm with a recursive flag deletes whole directories";
-    }
+    if (!args.some((a) => /^-[A-Za-z]*[rR][A-Za-z]*$/.test(a) || a === "--recursive")) continue;
+    const start = m.index + (m[0].charAt(0) === "r" ? 0 : 1);
+    let end = m.index + m[0].length;
+    while (end > start && /\s/.test(command.charAt(end - 1))) end--;
+    return { reason: "rm with a recursive flag deletes whole directories", start, end };
   }
   return null;
+}
+
+/** Returns a reason string if the command needs confirmation, otherwise null. */
+export function classify(command: string): string | null {
+  return findRisk(command)?.reason ?? null;
+}
+
+/** Minimal theme surface the dialog rendering needs (pi's Theme satisfies it). */
+export interface DialogTheme {
+  fg(color: string, text: string): string;
+  bold(text: string): string;
+}
+
+/** Render `command` as styled lines: risky ranges in error+bold, everything
+ *  else in the theme's normal "text" colour. Wrapped to `width` with
+ *  ANSI-aware wrapping so styles survive line breaks. */
+export function renderCommandLines(
+  command: string,
+  ranges: ReadonlyArray<{ start: number; end: number }>,
+  theme: DialogTheme,
+  width: number,
+): string[] {
+  const spans = ranges
+    .map((r) => ({ start: Math.max(0, r.start), end: Math.min(command.length, r.end) }))
+    .filter((r) => r.end > r.start)
+    .sort((a, b) => a.start - b.start);
+  const merged: typeof spans = [];
+  for (const s of spans) {
+    const last = merged.at(-1);
+    if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
+    else merged.push({ ...s });
+  }
+  const style = (text: string, risky: boolean) =>
+    risky ? theme.bold(theme.fg("error", text)) : theme.fg("text", text);
+
+  const lines: string[] = [];
+  let offset = 0;
+  for (const raw of command.split("\n")) {
+    let styled = "";
+    let cursor = offset;
+    for (const span of merged) {
+      if (span.end <= offset || span.start >= offset + raw.length) continue;
+      const from = Math.max(span.start, offset);
+      const to = Math.min(span.end, offset + raw.length);
+      if (from > cursor) styled += style(raw.slice(cursor - offset, from - offset), false);
+      styled += style(raw.slice(from - offset, to - offset), true);
+      cursor = to;
+    }
+    if (cursor < offset + raw.length) styled += style(raw.slice(cursor - offset), false);
+    lines.push(...wrapTextWithAnsi(styled, width));
+    offset += raw.length + 1;
+  }
+  return lines;
+}
+
+/** Ask once, with the risky invocation highlighted. Falls back to the plain
+ *  ui.confirm dialog when ui.custom is unavailable. Returns true only on Yes. */
+async function askConfirmation(ctx: any, command: string, hit: RiskHit): Promise<boolean> {
+  if (typeof ctx?.ui?.custom === "function") {
+    return ctx.ui.custom<boolean>(
+      (tui: any, theme: DialogTheme, keybindings: any, done: (v: boolean) => void) => {
+        let selectedIndex = 0; // 0 = Yes, 1 = No (same default as ui.confirm)
+        let cachedWidth: number | undefined;
+        let cachedLines: string[] | undefined;
+        const invalidate = () => {
+          cachedWidth = undefined;
+          cachedLines = undefined;
+        };
+        return {
+          render(width: number): string[] {
+            if (cachedLines && cachedWidth === width) return cachedLines;
+            cachedWidth = width;
+            const inner = Math.max(10, width - 2);
+            const option = (index: number, label: string) =>
+              selectedIndex === index
+                ? theme.fg("accent", "→ ") + theme.fg("accent", label)
+                : "  " + theme.fg("text", label);
+            cachedLines = [
+              theme.fg("text", "confirmation-dialog"),
+              "",
+              theme.fg("text", "The agent wants to run:"),
+              ...renderCommandLines(command, [hit], theme, inner).map((line) => "  " + line),
+              "",
+              ...wrapTextWithAnsi(
+                theme.fg("text", "Risk: ") +
+                  theme.bold(theme.fg("error", command.slice(hit.start, hit.end))),
+                inner,
+              ),
+              theme.fg("text", `${hit.reason}.`),
+              theme.fg("text", "Allow this once?"),
+              "",
+              option(0, "Yes"),
+              option(1, "No"),
+              "",
+              theme.fg("text", "↑↓ navigate  enter select  esc cancel"),
+            ];
+            return cachedLines;
+          },
+          handleInput(data: string): void {
+            if (keybindings.matches(data, "tui.select.up") || data === "k") {
+              selectedIndex = Math.max(0, selectedIndex - 1);
+            } else if (keybindings.matches(data, "tui.select.down") || data === "j") {
+              selectedIndex = Math.min(1, selectedIndex + 1);
+            } else if (keybindings.matches(data, "tui.select.confirm") || data === "\n") {
+              done(selectedIndex === 0);
+              return;
+            } else if (keybindings.matches(data, "tui.select.cancel")) {
+              done(false);
+              return;
+            } else {
+              return;
+            }
+            invalidate();
+            tui.requestRender();
+          },
+          invalidate,
+        };
+      },
+      { blocked: { kind: "permission", message: "confirmation-dialog" } },
+    );
+  }
+  return ctx.ui.confirm(
+    "confirmation-dialog",
+    `The agent wants to run:\n\n${command}\n\nRisk: ${command.slice(hit.start, hit.end)}\n${hit.reason}.\nAllow this once?`,
+  );
 }
 
 export default function (pi: any) {
   pi.on("tool_call", async (event: any, ctx: any) => {
     if (event?.toolName !== "bash") return;
     const command = String(event?.input?.command ?? "");
-    const reason = classify(command);
-    if (!reason) return;
+    const hit = findRisk(command);
+    if (!hit) return;
+    const reason = hit.reason;
 
     const blocked = {
       block: true,
@@ -211,7 +364,12 @@ export default function (pi: any) {
         `to run it themselves.`,
     };
 
-    if (ctx?.hasUI === false || typeof ctx?.ui?.confirm !== "function") return blocked;
+    if (
+      ctx?.hasUI === false ||
+      (typeof ctx?.ui?.custom !== "function" && typeof ctx?.ui?.confirm !== "function")
+    ) {
+      return blocked;
+    }
 
     try {
       ringBell(); // bell at the moment the dialog pops up (notify-on-settle.ts)
@@ -223,10 +381,7 @@ export default function (pi: any) {
       // v1.6 self-report: event-driven extension (no slash command), so the
       // global command tracker in stats.ts can't see it — one count per dialog.
       trackExtensionRun(import.meta.url);
-      const ok = await ctx.ui.confirm(
-        "confirmation-dialog",
-        `The agent wants to run:\n\n${command}\n\nReason for asking: ${reason}.\nAllow this once?`,
-      );
+      const ok = await askConfirmation(ctx, command, hit);
       return ok === true ? undefined : blocked;
     } catch {
       return blocked;

@@ -8,6 +8,11 @@ The actual extensions live in `~/.pi/agent/extensions/`:
 - `confirmation-dialog.ts` — gates mutating git / recursive `rm` commands
   behind a confirm dialog. **New:** rings the notification bell the moment
   the dialog pops up (via `chime()` imported from `notify-on-settle.ts`).
+  **New:** the dialog is a custom `ui.custom()` component: normal text uses
+  the theme's `text` colour, only the risky invocation in the command is
+  highlighted (error + bold) and only the selected Yes/No option is
+  highlighted (accent). Falls back to plain `ui.confirm` when `ui.custom`
+  is unavailable.
 - `notify-on-settle.ts` — rings the bell when the agent settles. **New:**
   exports `chime()` (shared bell, one chime at a time), moved stats
   tracking into it (one run per chime), added a spawn `error` handler so a
