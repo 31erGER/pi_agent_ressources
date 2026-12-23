@@ -204,17 +204,17 @@ test("DEFAULT_ENTRY pinned (LM Studio supported values, verified live 2026-11-04
   });
 });
 
-test("effortsFileUrl: no-arg default resolves next to this module (projects/lmstudio)", () => {
+test("effortsFileUrl: no-arg default resolves to the agent root (~/.pi/agent/efforts.json)", () => {
   const url = effortsFileUrl();
   assert.ok(
-    url.pathname.endsWith("projects/lmstudio/efforts.json"),
+    url.pathname.endsWith(".pi/agent/efforts.json"),
     `unexpected default: ${url.pathname}`,
   );
 });
 
-test("effortsFileUrl: extension-provided URL resolves ../projects/lmstudio/efforts.json", () => {
+test("effortsFileUrl: extension-provided URL resolves ../efforts.json (agent root)", () => {
   const url = effortsFileUrl("file:///home/julian/.pi/agent/extensions/lmstudio.ts");
-  assert.equal(url.pathname, "/home/julian/.pi/agent/projects/lmstudio/efforts.json");
+  assert.equal(url.pathname, "/home/julian/.pi/agent/efforts.json");
 });
 
 test("effortsFileUrl: honors LM_STUDIO_EFFORTS_FILE override", () => {

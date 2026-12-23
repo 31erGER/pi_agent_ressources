@@ -4,7 +4,10 @@
  * Pure module (no pi imports). Unit-tested by projects/lmstudio/efforts.test.mjs:
  *   node /home/julian/.pi/agent/projects/lmstudio/efforts.test.mjs
  *
- * efforts.json (co-located in this folder; override via env LM_STUDIO_EFFORTS_FILE):
+ * efforts.json lives in the agent root (~/.pi/agent/efforts.json, next to AGENTS.md;
+ * override via env LM_STUDIO_EFFORTS_FILE). See ~/.pi/agent/EFFORTS.md for a full guide.
+ *
+ * Format:
  *
  *   {
  *     "<modelId>": { "<piLevel>": "<value>" | null }
@@ -50,10 +53,11 @@ export const DEFAULT_ENTRY: ModelEntry = {
 };
 
 /**
- * Resolve the efforts.json location.
+ * Resolve the efforts.json location (agent root: ~/.pi/agent/efforts.json).
  * @param extensionUrl - the importing extension's `import.meta.url` (extensions/lmstudio.ts);
- *   the file lives in ../projects/lmstudio/ relative to it. Falls back to the file
- *   co-located next to this module when omitted (used by tests/tools).
+ *   the file lives one level up (../) relative to it. Falls back to ../../efforts.json
+ *   relative to this module (projects/lmstudio/, i.e. the agent root) when omitted
+ *   (used by tests/tools).
  */
 function toFileUrl(candidate: string): URL {
   if (/^[a-z][a-z0-9+.-]*:/i.test(candidate)) return new URL(candidate); // already has a scheme
@@ -63,8 +67,8 @@ function toFileUrl(candidate: string): URL {
 export function effortsFileUrl(extensionUrl?: string): URL {
   const override = process.env.LM_STUDIO_EFFORTS_FILE;
   if (override) return toFileUrl(override);
-  if (extensionUrl) return new URL("../projects/lmstudio/efforts.json", extensionUrl);
-  return new URL("./efforts.json", import.meta.url);
+  if (extensionUrl) return new URL("../efforts.json", extensionUrl);
+  return new URL("../../efforts.json", import.meta.url); // module lives in projects/lmstudio/
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

@@ -15,11 +15,19 @@
  * - Max output tokens: $LM_STUDIO_MAX_TOKENS (default 32768), clamped below
  *   the context window to prevent compaction/summarization truncation with
  *   thinking/reasoning models.
- * - Server URL: $LM_STUDIO_BASE_URL (default http://localhost:1234).
+ * - Server URL precedence: $LM_STUDIO_BASE_URL > settings.json lmstudio.baseUrl
+ *   (set via /lmstudio) > default http://localhost:1234.
+ * - Auth: registered as a native pi-ai provider with a custom ApiKeyAuth
+ *   (projects/lmstudio/lmstudio-auth.ts). LM Studio ignores auth; /login lmstudio
+ *   stores a dummy key without prompting and an empty stored key self-heals, so
+ *   logging in can never make the provider's models unreachable (pi bug 2026-12-18).
  *
- * /lmstudio re-reads the model list from the server at any time.
+ * /lmstudio (re)configures the endpoint: prompts with the current URL prefilled
+ * (or takes the URL as an argument), validates against the live server, persists to
+ * settings.json (unless $LM_STUDIO_BASE_URL overrides), re-registers the provider
+ * and refreshes the model list. Logic: projects/lmstudio/lmstudio-connect.ts.
  *
- * Effort mapping (projects/lmstudio/efforts.json):
+ * Effort mapping (~/.pi/agent/efforts.json, documented in ~/.pi/agent/EFFORTS.md):
  *   Per-model map of pi thinking levels (off|minimal|low|medium|high|xhigh|max) to the
  *   `reasoning_effort` value sent in the request JSON. A default entry is auto-created
  *   for every newly loaded model; user edits win, missing levels are backfilled with
@@ -29,24 +37,44 @@
  *   never receive the field. Override the path via $LM_STUDIO_EFFORTS_FILE.
  *   Logic: projects/lmstudio/lmstudio-efforts.ts (unit-tested).
  */
-import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { createProvider, openAICompletionsApi } from "@earendil-works/pi-ai";
+import type { Model } from "@earendil-works/pi-ai";
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import { ensureModels, entryToThinkingLevelMap, effortsFileUrl } from "../projects/lmstudio/lmstudio-efforts.ts";
 import type { EffortsFile } from "../projects/lmstudio/lmstudio-efforts.ts";
+import { createLmStudioApiKeyAuth } from "../projects/lmstudio/lmstudio-auth.ts";
+import { mergeSettings, normalizeEndpoint, resolveBaseUrl } from "../projects/lmstudio/lmstudio-connect.ts";
+
+/** All LM Studio chat models speak the OpenAI-compatible completions API. */
+type LmApi = "openai-completions";
 
 const PROVIDER_ID = "lmstudio";
-const DEFAULT_BASE_URL = "http://localhost:1234";
 const DEFAULT_CONTEXT_WINDOW = 125000;
 const DEFAULT_MAX_TOKENS = 65536;
 const STARTUP_TIMEOUT_MS = 3000;
-const EFFORTS_URL = effortsFileUrl(import.meta.url); // projects/lmstudio/efforts.json (or $LM_STUDIO_EFFORTS_FILE)
+const EFFORTS_URL = effortsFileUrl(import.meta.url); // ~/.pi/agent/efforts.json (or $LM_STUDIO_EFFORTS_FILE); see EFFORTS.md
 
 const REASONING_MODEL_PATTERNS = [
   /qwen\s*3/i,
+  /qwen\s*4/i,
   /qwq/i,
   /deepseek-r1/i,
   /reasoning/i,
   /thinking/i,
 ];
+
+interface LmStudioV1Model {
+  key?: string;
+  loaded_instances?: { id?: string }[];
+  capabilities?: {
+    reasoning?: {
+      allowed_options?: string[];
+    };
+  };
+}
 
 interface LmStudioModel {
   id: string;
@@ -58,8 +86,39 @@ interface LmStudioModel {
   capabilities?: string[];
 }
 
-function serverBase(): string {
-  return (process.env.LM_STUDIO_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+function settingsFile(): string {
+  return path.join(getAgentDir(), "settings.json");
+}
+
+/**
+ * Read pi's settings.json straight from disk. `pi.getSettings()` cannot be used here:
+ * it is an action method that throws before the extension runtime is initialized.
+ * Anything unreadable or malformed degrades to {} (then the defaults apply).
+ */
+async function readSettingsFile(): Promise<Record<string, unknown>> {
+  try {
+    const parsed: unknown = JSON.parse(await fs.readFile(settingsFile(), "utf8"));
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Write pi's settings.json, preserving every key the extension does not own. */
+async function persistSettings(patch: Record<string, unknown>): Promise<void> {
+  const file = settingsFile();
+  const existing = await readSettingsFile();
+  const merged = mergeSettings(existing, patch);
+  const tmp = `${file}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
+  await fs.rename(tmp, file);
+}
+
+/** Chat API base for a root URL (LM Studio serves the chat API under <root>/v1). */
+function chatBaseUrl(root: string): string {
+  return `${root}/v1`;
 }
 
 function envInt(name: string, fallback: number): number {
@@ -74,13 +133,46 @@ function isReasoningModel(entry: LmStudioModel): boolean {
   return REASONING_MODEL_PATTERNS.some((pattern) => pattern.test(entry.id));
 }
 
-async function fetchCatalog(signal: AbortSignal): Promise<LmStudioModel[]> {
-  const base = serverBase();
+async function fetchReasoningModelIds(base: string, signal: AbortSignal): Promise<Set<string>> {
+  const ids = new Set<string>();
+  try {
+    const res = await fetch(`${base}/api/v1/models`, { signal });
+    if (!res.ok) return ids;
+    const payload = (await res.json()) as { models?: LmStudioV1Model[] };
+    if (!Array.isArray(payload.models)) return ids;
+    for (const model of payload.models) {
+      if ((model.capabilities?.reasoning?.allowed_options?.length ?? 0) === 0) continue;
+      if (typeof model.key === "string" && model.key.length > 0) ids.add(model.key);
+      for (const inst of model.loaded_instances ?? []) {
+        if (typeof inst.id === "string" && inst.id.length > 0) ids.add(inst.id);
+      }
+    }
+  } catch {
+    // Best-effort enrichment; primary catalog fetch handles abort/errors.
+  }
+  return ids;
+}
+
+function enrichReasoningCapabilities(
+  entries: LmStudioModel[],
+  reasoningIds: Set<string>,
+): LmStudioModel[] {
+  if (reasoningIds.size === 0) return entries;
+  return entries.map((entry) => {
+    if (!reasoningIds.has(entry.id) || entry.capabilities?.includes("reasoning")) return entry;
+    return { ...entry, capabilities: [...(entry.capabilities ?? []), "reasoning"] };
+  });
+}
+
+async function fetchCatalog(base: string, signal: AbortSignal): Promise<LmStudioModel[]> {
+  const reasoningIdsPromise = fetchReasoningModelIds(base, signal);
   try {
     const res = await fetch(`${base}/api/v0/models`, { signal });
     if (res.ok) {
       const payload = (await res.json()) as { data?: LmStudioModel[] };
-      if (Array.isArray(payload.data)) return payload.data;
+      if (Array.isArray(payload.data)) {
+        return enrichReasoningCapabilities(payload.data, await reasoningIdsPromise);
+      }
     }
     throw new Error(`HTTP ${res.status}`);
   } catch (error) {
@@ -96,7 +188,8 @@ async function fetchCatalog(signal: AbortSignal): Promise<LmStudioModel[]> {
     if (!Array.isArray(payload.data)) {
       throw new Error(`Unexpected response from ${base}/v1/models`);
     }
-    return payload.data.filter((m) => typeof m.id === "string").map((m) => ({ id: m.id }));
+    const entries = payload.data.filter((m) => typeof m.id === "string").map((m) => ({ id: m.id }));
+    return enrichReasoningCapabilities(entries, await reasoningIdsPromise);
   }
 }
 
@@ -123,7 +216,7 @@ function chatModelIds(catalog: LmStudioModel[]): string[] {
   return catalog.filter(isChatModelEntry).map((entry) => entry.id);
 }
 
-function toModelConfig(entry: LmStudioModel, efforts?: EffortsFile): ProviderModelConfig | null {
+function toModelConfig(entry: LmStudioModel, efforts: EffortsFile | undefined, chatBase: string): Model<LmApi> | null {
   if (!isChatModelEntry(entry)) return null;
   const type = entry.type ?? "llm";
 
@@ -141,6 +234,10 @@ function toModelConfig(entry: LmStudioModel, efforts?: EffortsFile): ProviderMod
   return {
     id: entry.id,
     name: entry.id,
+    // Native pi-ai Model requires api/provider/baseUrl stamped per model.
+    api: "openai-completions",
+    provider: PROVIDER_ID,
+    baseUrl: chatBase,
     reasoning,
     input: type === "vlm" ? ["text", "image"] : ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -153,73 +250,122 @@ function toModelConfig(entry: LmStudioModel, efforts?: EffortsFile): ProviderMod
   };
 }
 
-function toConfigs(catalog: LmStudioModel[], efforts: EffortsFile): ProviderModelConfig[] {
+function toConfigs(catalog: LmStudioModel[], efforts: EffortsFile, chatBase: string): Model<LmApi>[] {
   return catalog
-    .map((entry) => toModelConfig(entry, efforts))
-    .filter((m): m is ProviderModelConfig => m !== null);
+    .map((entry) => toModelConfig(entry, efforts, chatBase))
+    .filter((m): m is Model<LmApi> => m !== null);
 }
 
 export default async (pi: ExtensionAPI) => {
+  // Resolve the endpoint once at load: $LM_STUDIO_BASE_URL > settings.json
+  // lmstudio.baseUrl (set via /lmstudio) > default http://localhost:1234.
+  let currentRoot = resolveBaseUrl(process.env.LM_STUDIO_BASE_URL, await readSettingsFile());
+
   // Pre-fetch at startup so models are already listed when /model opens.
-  // Non-fatal: if the server is down, refreshModels retries when /model opens.
-  let initial: ProviderModelConfig[] = [];
+  // Non-fatal: if the server is down, the refresh retries when /model opens.
+  let initial: Model<LmApi>[] = [];
   try {
     const signal = AbortSignal.timeout(STARTUP_TIMEOUT_MS);
-    const catalog = await fetchCatalog(signal);
-    initial = toConfigs(catalog, await ensureModels(EFFORTS_URL, chatModelIds(catalog)));
+    const catalog = await fetchCatalog(currentRoot, signal);
+    initial = toConfigs(catalog, await ensureModels(EFFORTS_URL, chatModelIds(catalog)), chatBaseUrl(currentRoot));
   } catch {
     // leave empty; the picker refresh will retry
   }
 
-  pi.registerProvider(PROVIDER_ID, {
-    name: "LM Studio",
-    baseUrl: `${serverBase()}/v1`,
-    apiKey: "lm-studio", // dummy key; LM Studio ignores it, but Pi needs resolvable auth
-    api: "openai-completions",
-    models: initial,
-    refreshModels: async (context) => {
-      if (!context.allowNetwork || context.signal.aborted) return initial;
-      try {
-        const catalog = await fetchCatalog(context.signal);
-        if (context.signal.aborted) return initial;
-        const refreshed = toConfigs(catalog, await ensureModels(EFFORTS_URL, chatModelIds(catalog)));
-        return refreshed.length > 0 ? refreshed : initial;
-      } catch {
-        return initial; // keep the stale list rather than dropping models
-      }
-    },
-  });
+  // Native provider registration (not the legacy form): the custom ApiKeyAuth in
+  // projects/lmstudio/lmstudio-auth.ts owns login/check/resolve. LM Studio is a local
+  // server that ignores auth, so login stores a dummy key without prompting and resolve
+  // falls back to it whenever the stored key is empty — a stored empty key can never
+  // unconfigure the provider again (pi's default /login stores whatever is typed).
+  // register() is called again after load when /lmstudio switches the endpoint:
+  // pi applies post-load registrations immediately, replacing provider + models.
+  const register = (root: string, models: Model<LmApi>[]) => {
+    pi.registerProvider(
+      createProvider<LmApi>({
+        id: PROVIDER_ID,
+        name: "LM Studio",
+        baseUrl: chatBaseUrl(root),
+        auth: { apiKey: createLmStudioApiKeyAuth() },
+        models, // startup baseline; refreshes replace entries by model id
+        api: openAICompletionsApi(),
+        // Dynamic catalog: createProvider restores the persisted list before the network
+        // phase and skips this hook when !allowNetwork. Fetch errors propagate to
+        // modelRegistry.refresh (reported by /lmstudio); nothing is published on failure,
+        // so the previous list is kept instead of being dropped.
+        fetchModels: async (context) => {
+          const catalog = await fetchCatalog(root, context.signal);
+          return toConfigs(catalog, await ensureModels(EFFORTS_URL, chatModelIds(catalog)), chatBaseUrl(root));
+        },
+      }),
+    );
+  };
+  register(currentRoot, initial);
 
   pi.registerCommand("lmstudio", {
-    description: "Re-read the model list from LM Studio",
-    handler: async (_args, ctx) => {
+    description: "Set the LM Studio endpoint (prefilled) and re-read the model list",
+    handler: async (args, ctx) => {
       // v1.6: /lmstudio is counted by the global command tracker in stats.ts
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10_000);
       try {
-        const result = await ctx.modelRegistry.refresh({
+        // 1. Target URL: command argument, else an interactive prompt prefilled
+        //    with the current endpoint (Enter on the prefill = re-check as-is).
+        const typed = (args ?? "").trim();
+        const entered = typed !== "" ? typed : await ctx.ui.editor("LM Studio base URL", currentRoot);
+        if (entered === undefined) return; // cancelled — leave config untouched
+        let root: string;
+        try {
+          root = normalizeEndpoint(entered);
+        } catch (error) {
+          ctx.ui.notify(`LM Studio: ${error instanceof Error ? error.message : String(error)}`, "error");
+          return;
+        }
+
+        // 2. Validate against the live server before persisting anything.
+        let catalog: LmStudioModel[];
+        try {
+          catalog = await fetchCatalog(root, controller.signal);
+        } catch (error) {
+          ctx.ui.notify(
+            `LM Studio: ${error instanceof Error ? error.message : String(error)} — endpoint not saved`,
+            "error",
+          );
+          return;
+        }
+
+        // 3. Persist to settings.json — but $LM_STUDIO_BASE_URL always wins at
+        //    startup, so warn instead of writing a value that would never apply.
+        const envOverride = (process.env.LM_STUDIO_BASE_URL ?? "").trim();
+        if (envOverride === "") {
+          await persistSettings({ lmstudio: { baseUrl: root } });
+        }
+        currentRoot = root;
+
+        // 4. Re-register with the validated catalog, then refresh the registry
+        //    snapshot so /model shows the new endpoint's models immediately.
+        register(
+          root,
+          toConfigs(catalog, await ensureModels(EFFORTS_URL, chatModelIds(catalog)), chatBaseUrl(root)),
+        );
+        await ctx.modelRegistry.refresh({
           providers: [PROVIDER_ID],
           allowNetwork: true,
           force: true,
           signal: controller.signal,
         });
-        const error = result.errors.get(PROVIDER_ID);
-        if (error) {
-          ctx.ui.notify(`LM Studio: ${error.message}`, "error");
-          return;
-        }
         const models = ctx.modelRegistry
           .getAvailable()
           .filter((m) => m.provider === PROVIDER_ID);
+        const note = envOverride !== "" ? " (note: $LM_STUDIO_BASE_URL overrides this at startup)" : "";
         ctx.ui.notify(
           models.length > 0
-            ? `LM Studio: ${models.length} model(s) available — open /model to pick one`
-            : "LM Studio: no chat models found",
+            ? `LM Studio: ${models.length} model(s) at ${root} — open /model to pick one${note}`
+            : `LM Studio: no chat models found at ${root}${note}`,
           "info",
         );
       } catch (error) {
         ctx.ui.notify(
-          `LM Studio refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+          `LM Studio command failed: ${error instanceof Error ? error.message : String(error)}`,
           "error",
         );
       } finally {
