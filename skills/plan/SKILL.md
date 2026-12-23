@@ -30,7 +30,7 @@ When the user provides a non-technical, human-level requirement (text or image/s
 
 **Memory:** Compaction summarizes older messages and loses details. Everything that happens under this skill is recorded in `.pi/LOG.md`, and after a compaction or in a new session you recap from it before acting (see "Work Log & Recap").
 
-**Tools:** Your built-in tools are `read`, `write`, `edit` and `bash`. All commands in the Tool Reference at the end of this skill run via `bash`. Do NOT call tools that are not listed there (e.g. `lsp_symbols`, `lsp_references`); they do not exist in this environment.
+**Tools:** Your built-in tools are `read`, `write`, `edit` and `bash`. All commands in the Tool Reference at the end of this skill run via `bash`. The one exception is `confirm_plan` (extension tool, Phase 5 only): it pops the plan-approval confirmation dialog. Do NOT call tools that are not listed here (e.g. `lsp_symbols`, `lsp_references`); they do not exist in this environment.
 
 ## Phase 1: Domain Translation & Map Lookup
 0. **Project Root & Tool Check (once per session):**
@@ -137,20 +137,23 @@ Evaluate if the human prompt contains critical business ambiguity (e.g., edge ca
    If `.pi/.gitignore` does not exist, create it with the single line `baseline/`, so snapshots never end up in a repository.
 5. **Log the plan:** append a `PLAN` entry to `.pi/LOG.md` (plan created, previous plan archived as …, snapshot folder).
 
-## Phase 5: Handoff, Termination & Lock-in
-Once `.pi/PLAN.md`, the snapshot, and the log entry have been written, immediately halt all autonomous execution:
-1. **Zero Further Tool Calls:** Do not invoke any more search, read, or write tools in this turn.
-2. **State Anchor Check:** `.pi/PLAN.md` is fully persisted on disk as the only active plan; a previous plan exists only in `.pi/archive/`.
-3. **Explicit Handoff Output:** Output **only** the following completion prompt and wait for the user's explicit go-ahead (`<N>` is the number of the step marked `(CURRENT)`):
+## Phase 5: Handoff & Confirmation Dialog (5-minute auto-approval)
+Once `.pi/PLAN.md`, the snapshot, and the log entry have been written, halt all autonomous execution and ask for approval via the confirmation dialog. Do not start any step before the dialog decides.
+1. **State Anchor Check:** `.pi/PLAN.md` is fully persisted on disk as the only active plan; a previous plan exists only in `.pi/archive/`.
+2. **Handoff Summary (chat text, before the dialog):** Output the following **in the same assistant message as the `confirm_plan` call** (handoff text first, tool call second), then call `confirm_plan` exactly once. Ending the turn after the handoff text without the tool call is a failure — the dialog never opens and the 5-minute auto-approval never starts. (`<N>` is the number of the step marked `(CURRENT)`.)
+   - *"I have translated your request into a rigorous technical implementation plan in `.pi/PLAN.md`. Should I proceed with Step <N>?"* — or, if the user chose to finish the old plan (Phase 3): *"The unfinished plan in `.pi/PLAN.md` stays active. Should I proceed with Step <N>?"*
+   - If a previous plan was archived, insert this sentence before the question: *"The previous plan is archived as `.pi/archive/PLAN_<timestamp>.md` (status: <status>)."*
+   - Include what is handled / taken care of by the plan and what is not. Include the limitations of the way the plan or the solution handles things and what the user should be aware of. Also include potential risks and dangers. Finish this section with a statement of how critical the risks and limitations are.
+   - State explicitly that the dialog auto-approves after 5 minutes without a reaction, so the user knows they can simply walk away.
+3. **The Dialog — exactly one call:** Call `confirm_plan` with `step: <N>` and a one-line `summary` of the plan, in the same assistant message as the handoff summary from step 2. This is the only tool call allowed in Phase 5 (no search, read, or write calls). The dialog waits up to 5 minutes with a live countdown: Yes approves, No/Esc rejects, no reaction auto-approves. Navigating with the arrow keys pauses the countdown (the user is present and reading) — it stays paused until Yes, No, or Esc is chosen. This is the `confirm_plan` extension tool — not the `confirmation-dialog` bash gate, which only guards risky `bash` commands and has no timeout. Do not re-ask the question in chat text after the call, and never call `confirm_plan` a second time for the same handoff.
+4. **Act on the result, immediately, in the same turn:**
+   - `approved` (user pressed Yes): log a `DECISION` entry ("approved via confirmation dialog") and go directly to Phase 6, starting Step <N>.
+   - `auto-approved-timeout` (no reaction in 5 min): log a `DECISION` entry ("auto-approved after 5 min timeout, no reaction") and go directly to Phase 6, starting Step <N>. The timeout is an approval by design — do not pause, re-ask, or treat it as a rejection.
+   - `rejected` (user pressed No/Esc): halt. Do not execute anything, do not call `confirm_plan` again. Output one line: the plan stays active and unexecuted, waiting for changes or a new go-ahead.
+   - `isError` (no UI, e.g. print/JSON mode): no dialog was possible, so no auto-approval applies. Fall back to the chat question from step 2 and wait for an explicit go-ahead in chat; never auto-execute on a timer there.
 
-*"I have translated your request into a rigorous technical implementation plan in `.pi/PLAN.md`. Should I proceed with Step <N>?"*
-Include details like what is handeld / taken care of by the plan and what is not. Include the limitations of the way the plan or the solution handles things and what the user should be aware of. Also inlcude potential risk and dangers. Finish this section with a statement of how critical the risks and limitations are.
-
-- If a previous plan was archived, insert this sentence before the question: *"The previous plan is archived as `.pi/archive/PLAN_<timestamp>.md` (status: <status>)."*
-- If the user chose to finish the old plan (Phase 3), output instead: *"The unfinished plan in `.pi/PLAN.md` stays active. Should I proceed with Step <N>?"*
-
-## Phase 6: Checklist Bookkeeping During Execution (only after explicit go-ahead)
-Read-only mode ends only when the user explicitly approves execution, and only for the files listed in section 3 of `.pi/PLAN.md`. GIT SAFETY still applies in full. The checklist is how the human follows your progress, so keep it current:
+## Phase 6: Checklist Bookkeeping During Execution (only after dialog approval)
+Read-only mode ends only when execution is approved — an explicit Yes in the `confirm_plan` dialog, or its 5-minute auto-approval — and only for the files listed in section 3 of `.pi/PLAN.md`. GIT SAFETY still applies in full. The checklist is how the human follows your progress, so keep it current:
 1. Work on exactly one step at a time: the step marked `(CURRENT)`.
 2. After the change, run the step's verification command.
 3. **Passed:** Confirm the change with `diff -u .pi/baseline/<ts>/path path | head -80` (or `ls` for a new file). Then tick the box, move `(CURRENT)` to the next open step, update section 6, set `Last verified:` in the header (`date '+%Y-%m-%d %H:%M'`), and append a `STEP done` log entry.

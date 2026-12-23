@@ -1,0 +1,10 @@
+{
+  "name": "plan-confirm-project",
+  "private": true,
+  "type": "module",
+  "description": "Tests + docs for the confirm_plan pi extension (lives in ~/.pi/agent/extensions/plan-confirm.ts)",
+  "scripts": {
+    "test": "node --test test/",
+    "loader-check": "node /home/julian/.pi/agent/bin/pi-ext-loadtest.mjs"
+  }
+}
