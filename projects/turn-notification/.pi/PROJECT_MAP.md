@@ -1,7 +1,7 @@
 # PROJECT_MAP.md — Domain → Code Map
 
-Project: **audio-notification**
-Project dir (state): `~/.pi/agent/projects/audio-notification/`
+Project: **turn-notification**
+Project dir (state): `~/.pi/agent/projects/turn-notification/`
 Stack: single-file TypeScript Pi extension (loaded via `jiti`, no build step); FFmpeg/`ffplay` for audio; **`notify-send` / session D-Bus (`org.freedesktop.Notifications`) for visual toasts** (Linux/KDE Plasma 6.6.7, verified live).
 
 | Human term | Technical mapping |

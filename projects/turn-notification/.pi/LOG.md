@@ -12,3 +12,11 @@
 - Did: SPEC.md (7 edits: §1 intent, §2 mechanism + decision 6, §3 file map, §4 Step 6 corrected + Step 7 added, §5 pitfalls incl. corrected extension-loads-in-paperclip observation, §6 status) + PROJECT_MAP.md (toast row rewritten).
 - Command: rg -n 'agents/me|agent name|human-readable name' .pi/SPEC.md .pi/PROJECT_MAP.md → exit 0, hits in both files.
 - Conclusion: plan Status: completed.
+
+### 2026-12-30 · Rename · attempt 1 · OK
+- Did: project renamed `audio-notification` → `turn-notification` (notification is audio + visual toast). `mv` of the project state dir only; identity updated in `PROJECT_MAP.md` (name + path) and `SPEC.md` §1 (path + rename note). Extension `~/.pi/agent/extensions/notify-on-settle.ts` deliberately NOT renamed (imported by confirmation-dialog.ts, plan-confirm.ts, full-confirmation-mode.ts). Archives and other projects' historical mentions left untouched.
+- Note: post-`mv` `bash` verification failed — the shell session's cwd was the old path, so the harness refused all bash calls; verified via absolute-path `read` instead. Next session must start in the new dir.
+
+### 2026-12-30 · Session migration prep · attempt 1 · PARTIAL (script only, not run)
+- Did: wrote `.pi/migrate-sessions.mjs` (old→new encoded `~/.pi/agent/sessions/--…--/` dir, header `cwd` rewrite only + `parentSession` prefix fix, verbatim backup, mtime preserved, source deleted only after dest header re-validated). Verified against `session-manager.js`: `sessionCwdMatches` uses the header `cwd`, so a bare file move would not make `pi --continue` find them.
+- Blocked: bash still wedged in this session (its cwd IS the old dir) — cannot enumerate/run the script here, and moving this live session's own file mid-run would break it. Run from a fresh session in `turn-notification/`: `node .pi/migrate-sessions.mjs --dry-run` then without `--dry-run`.

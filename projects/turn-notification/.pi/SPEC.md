@@ -6,7 +6,7 @@
 > over converting to .mp3). It should run as a lightweight,
 > fire-and-forget daemon (never block the agent), with a single global volume
 > variable (0–100) at the top of the file. Project lives under
-> `~/.pi/agent/projects/audio-notification/`.
+> `~/.pi/agent/projects/turn-notification/` (renamed from `audio-notification` 2026-12-30: notification is now audio + visual toast, not audio-only).
 >
 > **Addition (2026-12-24):** On settle, also show a **visual desktop toast**
 > (freedesktop/`notify-send`) that identifies the context: plain Pi TUI →
