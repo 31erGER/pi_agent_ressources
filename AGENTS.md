@@ -31,3 +31,6 @@
 - `ctags -x --sort=no <file>`: outline of a file (functions, classes, methods with line numbers). Always use `-x`; without it ctags writes a `tags` file.
 - `jq '<filter>' <file.json>`: query JSON (e.g. `jq '.scripts' package.json`) instead of reading the whole file.
 - Read files with `read` and `offset`/`limit` instead of `cat`; check the length with `wc -l` first. Keep command output small (`| head -50`).
+
+## Other rules
+- Folders, methods, miniprojects, skills, and anything else should be named with a verb-object schema (verb first, then object, hyphenated or camelCase): `init-project`, `load-config`, `check-health` — never object-verb like `project-init`.
