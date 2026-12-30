@@ -1,0 +1,244 @@
+{
+  "main": {
+    "id": "5281a0a188b53547",
+    "type": "split",
+    "children": [
+      {
+        "id": "d4bad5b15e70bcfb",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "387babebd9193e60",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "skills/rename-folder-audit/SKILL.md",
+                "mode": "source",
+                "source": false,
+                "backlinks": null,
+                "propertiesDisplay": null,
+                "inlineTitle": null
+              },
+              "icon": "lucide-file",
+              "title": "SKILL"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "b189bab47a0d5035",
+    "type": "split",
+    "children": [
+      {
+        "id": "8bf0d197e48e7d4d",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "033f760e0952bb24",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "80c93a62c1857b03",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "byRelevance"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "cc451d050fb8782f",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "7a508ad13095864b",
+    "type": "split",
+    "children": [
+      {
+        "id": "7b80daf346c37b36",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "6a68a2b9ed11ddd6",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "a7901429755b12cf",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "cfb71811aecb2948",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "ce577b1f0c1e23c7",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "892e5559aedb7d66",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          },
+          {
+            "id": "a574a6798287a132",
+            "type": "leaf",
+            "state": {
+              "type": "git-view",
+              "state": {},
+              "icon": "lucide-ghost",
+              "title": "git-view"
+            }
+          }
+        ],
+        "currentTab": 5
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "workspaces:Manage workspace layouts": false,
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false,
+      "obsidian-git:Open Git source control": false,
+      "obsidian-kanban:Create new board": false
+    }
+  },
+  "active": "387babebd9193e60",
+  "lastOpenFiles": [
+    ".git/logs/refs/remotes/origin/main",
+    ".git/logs/refs/remotes/origin/HEAD",
+    ".git/logs/refs/remotes/origin",
+    ".git/logs/refs/heads/main",
+    ".git/refs/remotes/origin/main",
+    ".git/refs/remotes/origin/HEAD",
+    ".git/objects/fd/ea67aa9af487106a5c45dee218303c7145b696",
+    ".git/objects/f6/6f684b4b27196ddeaf8740dc29b0058d82cca7",
+    ".git/objects/f2/e2d3efa21ee747adb37ac928f5c81d0087d932",
+    ".git/objects/f2/353dbaa676fddc3fd74bb5e6f83e2252c97ff1",
+    ".git/objects/f2/0fe2deb7ec05ee02aca382e81e5d2cc39e4ab7",
+    "README.md",
+    "dist/infvr-server-0.11.2-x86_64-linux.md",
+    "dist-backup/infvr-server-0.11.1-x86_64-linux.20261230-094405.md",
+    "dist/archive-server/infvr-server/RELEASE-0.11.2.md",
+    "Kanban (InfVR).md",
+    ".pi/LOG.md",
+    ".pi/PLAN.md",
+    ".pi/baseline/2026-12-30_0927/req/18-zielprodukt-engine-launcher.md",
+    ".pi/baseline/2026-12-30_0927/req/index.md",
+    ".pi/archive/LOG_2026-12-28_2134.md",
+    ".pi/archive/PLAN_2026-12-28_2134.md",
+    ".pi/baseline/2026-12-28_0958/req/index.md",
+    ".pi/baseline/2026-12-28_0958/req/18-zielprodukt-engine-launcher.md",
+    ".pi/baseline/2026-12-28_2134/req/18-zielprodukt-engine-launcher.md",
+    ".pi/baseline/2026-12-24_1722/req/18-zielprodukt-engine-launcher.md",
+    ".pi/baseline/2026-12-24_1539/req/18-zielprodukt-engine-launcher.md",
+    ".pi/baseline/2026-12-24_1539/docs/installation.md",
+    ".pi/baseline/2026-12-24_1454/req/18-zielprodukt-engine-launcher.md",
+    ".pi/baseline/2026-12-23_1746/req/18-zielprodukt-engine-launcher.md",
+    ".pi/baseline/2026-12-23_1707/req/18-zielprodukt-engine-launcher.md",
+    ".pi/baseline/2026-12-23_1238/req/18-zielprodukt-engine-launcher.md",
+    ".pi/archive/PLAN_2026-12-28_0958.md",
+    ".pi/archive/PLAN_2026-12-27_1335.md",
+    ".pi/archive/PLAN_2026-12-24_1722.md",
+    ".pi/archive/PLAN_2026-12-24_1542.md"
+  ]
+}
