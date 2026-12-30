@@ -165,6 +165,31 @@ test("classify: recursive rm fully inside /tmp is exempt, anything else still as
   assert.ok(classify("rm -rf /tmp/x; rm -rf /tmp/y; rm -rf /etc"), "two /tmp rms, then outside");
   assert.ok(classify("rm -rf /tmp/x && rm -rf /tmp/../etc"), "second rm escapes via ..");
   assert.equal(classify("rm -rf /tmp/x && git status"), null, "/tmp rm + safe git passes");
+  // redirections are shell plumbing, not rm operands: `2>/dev/null` etc.
+  // must not poison the /tmp exemption (reported bug: `rm -rf
+  // /tmp/project-init-test 2>/dev/null` still asked)
+  assert.equal(classify("rm -rf /tmp/project-init-test 2>/dev/null"), null);
+  assert.equal(classify("rm -rf /tmp/x 2> /dev/null"), null);
+  assert.equal(classify("rm -rf /tmp/x >/dev/null"), null);
+  assert.equal(classify("rm -rf /tmp/x 2>&1"), null);
+  assert.equal(classify("rm -rf /tmp/x >> /tmp/log"), null);
+  assert.equal(classify("rm -rf /tmp/x > /tmp/log"), null);
+  assert.equal(classify("rm -rf -- /tmp/x 2>/dev/null"), null);
+  assert.equal(classify("rm -rf /tmp/x 2>/dev/null && rm -rf /tmp/y"), null);
+  assert.equal(
+    classify(
+      "head -5 skills/project-init/SKILL.md; wc -l skills/project-init/SKILL.md; " +
+        "grep -n 'git init' skills/project-init/SKILL.md; rm -rf /tmp/project-init-test 2>/dev/null; " +
+        "mkdir -p /tmp/project-init-test/{backend/cmd/server,backend/internal,frontend/src,docs,scripts,.pi} && " +
+        "printf 'module demo\\n\\ngo 1.27\\n' > /tmp/project-init-test/backend/go.mod && ls -R /tmp/project-init-test",
+    ),
+    null,
+    "the exact reported compound command passes",
+  );
+  // redirections do not hide a real non-/tmp target either
+  assert.ok(classify("rm -rf ./build 2>/dev/null"), "non-/tmp target behind a redirect still asks");
+  assert.ok(classify("rm -rf /tmp/x /etc 2>/dev/null"), "mixed targets behind a redirect still ask");
+  assert.ok(classify("rm -rf /tmp/x 2>/dev/null; rm -rf ./build"), "second rm outside /tmp still asks");
 });
 
 // ── bell: the new behavior ───────────────────────────────────────────────────
@@ -350,6 +375,17 @@ test("findRisk: mixed command highlights only the risky part, not the /tmp rm", 
   assert.ok(hit);
   assert.equal(cmd.slice(hit.start, hit.end), "git reset --hard");
   const cmd2 = "rm -rf /tmp/x && rm -rf ./build";
+  const hit2 = findRisk(cmd2);
+  assert.ok(hit2);
+  assert.equal(cmd2.slice(hit2.start, hit2.end), "rm -rf ./build");
+});
+
+test("findRisk: rm span excludes trailing redirections", () => {
+  const cmd = "rm -rf ./build 2>/dev/null";
+  const hit = findRisk(cmd);
+  assert.ok(hit);
+  assert.equal(cmd.slice(hit.start, hit.end), "rm -rf ./build");
+  const cmd2 = "rm -rf ./build > log 2>&1";
   const hit2 = findRisk(cmd2);
   assert.ok(hit2);
   assert.equal(cmd2.slice(hit2.start, hit2.end), "rm -rf ./build");

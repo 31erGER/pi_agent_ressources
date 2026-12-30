@@ -50,7 +50,9 @@
  *
  * /tmp playground: a recursive rm passes without asking if it has at least
  *   one target and EVERY target is strictly inside /tmp (`/tmp/<child>`,
- *   quotes and globs under the prefix allowed). `/tmp` itself, `/tmpfoo`,
+ *   quotes and globs under the prefix allowed). Trailing redirections
+ *   (`2>/dev/null`, `> log`, `2>&1`, ...) are not operands and are ignored.
+ *   `/tmp` itself, `/tmpfoo`,
  *   relative paths, `$VAR` / `~` and any `..` segment still ask — a `..`
  *   can escape through a symlinked intermediate, so it is rejected outright.
  *   A command mixing /tmp and other targets, or with a second rm outside
@@ -245,11 +247,43 @@ function isTmpOnlyTarget(target: string): boolean {
 }
 
 /** The operands of an rm invocation: everything that is not a flag, with
- *  `--` ending flag parsing. */
+ *  `--` ending flag parsing. Redirections are shell plumbing, not operands:
+ *  `2>/dev/null`, `> file`, `2> file`, `2>&1`, `&> file`, `>> file` (and a
+ *  redirect glued to a target, `/tmp/x>log`) are skipped, along with the
+ *  token after a bare operator (`2> /dev/null`). Counting `/dev/null` as a
+ *  target used to defeat the /tmp exemption for the common
+ *  `rm -rf /tmp/x 2>/dev/null` idiom. */
 function rmTargets(tokens: string[]): string[] {
   const targets: string[] = [];
   let flagsDone = false;
+  let redirectTargetNext = false;
+  // Optional fd digits, then a redirect operator; group 2 is whatever is
+  // glued to it (a target, `&1` for a dup, or "" for a bare operator).
+  const REDIRECT = /^(\d*)(?:&>>?|>>?|<<<?|\|>|[<>])(.*)$/;
   for (const t of tokens) {
+    if (redirectTargetNext) {
+      redirectTargetNext = false;
+      continue;
+    }
+    const redir = REDIRECT.exec(t);
+    if (redir) {
+      if (redir[2] === "") redirectTargetNext = true;
+      continue;
+    }
+    const emb = t.search(/[<>]/);
+    if (emb > 0) {
+      // Redirect glued to an operand: `/tmp/x>log`, `/tmp/x>`.
+      const prefix = t.slice(0, emb);
+      if (flagsDone || prefix.length <= 1 || !prefix.startsWith("-")) targets.push(prefix);
+      const rest = t.slice(emb);
+      const opLen = rest.startsWith("<<<")
+        ? 3
+        : rest.startsWith(">>") || rest.startsWith("<<") || rest.startsWith("&>") || rest.startsWith(">|")
+          ? 2
+          : 1;
+      if (rest.length === opLen) redirectTargetNext = true;
+      continue;
+    }
     if (!flagsDone && t === "--") {
       flagsDone = true;
       continue;
@@ -291,6 +325,13 @@ export function findRisk(command: string): RiskHit | null {
     const start = m.index + (m[0].charAt(0) === "r" ? 0 : 1);
     let end = m.index + m[0].length;
     while (end > start && /\s/.test(command.charAt(end - 1))) end--;
+    // Highlight only the rm invocation, not trailing shell redirections
+    // (`rm -rf ./build 2>/dev/null` highlights `rm -rf ./build`).
+    const TRAILING_REDIRECT = /\s+\d*(?:&>>?|>>?|<<<?|\|>|[<>])(?:\s*\S+)?$/;
+    while (TRAILING_REDIRECT.test(command.slice(start, end))) {
+      end -= command.slice(start, end).match(TRAILING_REDIRECT)![0].length;
+      while (end > start && /\s/.test(command.charAt(end - 1))) end--;
+    }
     return { reason: "rm with a recursive flag deletes whole directories", start, end };
   }
   return null;
