@@ -2,88 +2,88 @@
   "version": 1,
   "tools": {
     "read": {
-      "calls": 4206,
-      "totalMs": 12506,
+      "calls": 6365,
+      "totalMs": 17157,
       "maxMs": 1282,
       "firstSeen": "2026-11-03T12:47:05.669Z",
-      "lastUsed": "2026-12-23T19:51:27.408Z"
+      "lastUsed": "2026-12-30T08:27:23.169Z"
     },
     "bash": {
-      "calls": 19248,
-      "totalMs": 87761756,
+      "calls": 26408,
+      "totalMs": 119204069,
       "maxMs": 10897858,
       "firstSeen": "2026-11-03T12:47:36.628Z",
-      "lastUsed": "2026-12-23T19:51:48.362Z"
+      "lastUsed": "2026-12-30T08:46:05.664Z"
     },
     "write": {
-      "calls": 1510,
-      "totalMs": 9861068,
+      "calls": 2006,
+      "totalMs": 9862194,
       "maxMs": 9560290,
       "firstSeen": "2026-11-03T12:56:37.582Z",
-      "lastUsed": "2026-12-23T19:49:55.586Z"
+      "lastUsed": "2026-12-30T08:27:58.827Z"
     },
     "edit": {
-      "calls": 2975,
-      "totalMs": 10159,
+      "calls": 4234,
+      "totalMs": 12786,
       "maxMs": 2623,
       "firstSeen": "2026-11-03T12:58:35.457Z",
-      "lastUsed": "2026-12-23T19:51:39.530Z"
+      "lastUsed": "2026-12-30T08:44:19.163Z"
     },
     "search": {
-      "calls": 126,
-      "totalMs": 98514,
+      "calls": 144,
+      "totalMs": 115431,
       "maxMs": 3015,
       "firstSeen": "2026-11-09T08:50:17.633Z",
-      "lastUsed": "2026-12-23T18:17:41.048Z"
+      "lastUsed": "2026-12-28T15:54:18.190Z"
     },
     "fetch": {
-      "calls": 249,
-      "totalMs": 98645,
+      "calls": 257,
+      "totalMs": 100541,
       "maxMs": 4599,
       "firstSeen": "2026-11-09T15:54:24.175Z",
-      "lastUsed": "2026-12-23T18:17:43.528Z"
+      "lastUsed": "2026-12-24T14:10:50.910Z"
     },
     "grep": {
-      "calls": 114,
-      "totalMs": 968,
-      "maxMs": 67,
+      "calls": 262,
+      "totalMs": 2632,
+      "maxMs": 337,
       "firstSeen": "2026-11-19T18:24:24.858Z",
-      "lastUsed": "2026-12-23T18:54:52.531Z"
+      "lastUsed": "2026-12-29T16:32:23.962Z"
     },
     "ls": {
-      "calls": 147,
-      "totalMs": 401,
+      "calls": 258,
+      "totalMs": 735,
       "maxMs": 15,
       "firstSeen": "2026-11-24T16:40:30.076Z",
-      "lastUsed": "2026-12-23T19:00:59.023Z"
+      "lastUsed": "2026-12-28T20:36:25.213Z"
     },
     "find": {
-      "calls": 5,
-      "totalMs": 219,
+      "calls": 31,
+      "totalMs": 913,
       "maxMs": 113,
       "firstSeen": "2026-12-04T17:05:24.553Z",
-      "lastUsed": "2026-12-23T18:50:15.164Z"
+      "lastUsed": "2026-12-28T16:35:42.097Z"
     },
     "market_status": {
-      "calls": 4,
-      "totalMs": 238,
-      "maxMs": 66,
+      "calls": 24,
+      "totalMs": 1434,
+      "maxMs": 110,
       "firstSeen": "2026-12-07T08:12:58.789Z",
-      "lastUsed": "2026-12-23T11:27:47.709Z"
+      "lastUsed": "2026-12-28T20:04:01.445Z"
     },
     "market_scan": {
-      "calls": 3,
-      "totalMs": 165834,
+      "calls": 95,
+      "totalMs": 1614109,
       "maxMs": 120006,
       "firstSeen": "2026-12-16T15:19:26.631Z",
-      "lastUsed": "2026-12-23T11:28:14.973Z"
+      "lastUsed": "2026-12-28T20:08:58.594Z"
     },
     "market_inspect": {
-      "calls": 5,
-      "totalMs": 71454,
-      "maxMs": 20196,
+      "calls": 100,
+      "totalMs": 1310383,
+      "maxMs": 24938,
       "firstSeen": "2026-12-16T15:26:16.422Z",
-      "lastUsed": "2026-12-23T11:28:29.793Z"
+      "lastUsed": "2026-12-28T18:25:56.994Z"
     },
     "bash.bash": {
       "calls": 5,
@@ -93,39 +93,53 @@
       "lastUsed": "2026-12-21T08:06:58.965Z"
     },
     "codemode": {
-      "calls": 27,
-      "totalMs": 829,
-      "maxMs": 64,
+      "calls": 61,
+      "totalMs": 26742,
+      "maxMs": 23419,
       "firstSeen": "2026-12-21T22:24:13.412Z",
-      "lastUsed": "2026-12-23T18:44:54.890Z"
+      "lastUsed": "2026-12-28T20:37:19.336Z"
     },
     "mcp__hyperbox__hyperbox_status": {
-      "calls": 2,
-      "totalMs": 19,
-      "maxMs": 12,
+      "calls": 4,
+      "totalMs": 54,
+      "maxMs": 29,
       "firstSeen": "2026-12-21T22:24:18.498Z",
-      "lastUsed": "2026-12-23T11:28:33.212Z"
+      "lastUsed": "2026-12-28T15:15:09.789Z"
     },
     "mcp__hyperbox__search_threads": {
-      "calls": 1,
-      "totalMs": 4,
-      "maxMs": 4,
+      "calls": 4,
+      "totalMs": 51,
+      "maxMs": 17,
       "firstSeen": "2026-12-21T22:24:21.692Z",
-      "lastUsed": "2026-12-21T22:24:21.692Z"
+      "lastUsed": "2026-12-27T16:33:25.541Z"
     },
     "mcp__hyperbox__read_thread": {
-      "calls": 10,
-      "totalMs": 263,
-      "maxMs": 41,
+      "calls": 45,
+      "totalMs": 1618,
+      "maxMs": 92,
       "firstSeen": "2026-12-21T22:24:34.059Z",
-      "lastUsed": "2026-12-21T22:24:52.728Z"
+      "lastUsed": "2026-12-28T15:15:58.258Z"
     },
     "confirm_plan": {
-      "calls": 3,
-      "totalMs": 30003,
-      "maxMs": 10002,
+      "calls": 38,
+      "totalMs": 2757163,
+      "maxMs": 300108,
       "firstSeen": "2026-12-23T18:02:38.846Z",
-      "lastUsed": "2026-12-23T18:07:06.279Z"
+      "lastUsed": "2026-12-28T20:35:28.029Z"
+    },
+    "mcp__hyperbox__get_attachment": {
+      "calls": 2,
+      "totalMs": 30,
+      "maxMs": 23,
+      "firstSeen": "2026-12-27T16:33:53.705Z",
+      "lastUsed": "2026-12-27T16:33:53.712Z"
+    },
+    "mcp__hyperbox__save_attachment": {
+      "calls": 2,
+      "totalMs": 12,
+      "maxMs": 7,
+      "firstSeen": "2026-12-28T15:15:58.285Z",
+      "lastUsed": "2026-12-28T15:15:58.294Z"
     }
   }
 }
