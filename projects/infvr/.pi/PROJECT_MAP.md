@@ -20,10 +20,10 @@
 - "provider extension / wiring" → `~/.pi/agent/extensions/infvr.ts`
 - "catalog mapping + filtering (pure, no pi imports)" → `projects/infvr/infvr-catalog.ts`
 - "unit tests" → `projects/infvr/infvr.test.mjs` + `projects/infvr/infvr-efforts.test.mjs`
-- "endpoint config (baseUrl, optional access key)" → `projects/infvr/config.json` (created at runtime)
 - "reference provider (model discovery + refresh command)" → `~/.pi/agent/extensions/lmstudio.ts`
 - "reasoning effort (per-model level→value map)" → `~/.pi/agent/efforts.json` (shared file, user-edited) · shared pure logic `~/.pi/agent/projects/lmstudio/lmstudio-efforts.ts` (read-only) · infvr adapter `projects/infvr/infvr-efforts.ts` (env chain `INFVR_EFFORTS_FILE` → `LM_STUDIO_EFFORTS_FILE` → default)
 - "reasoning-effort user docs" → `~/.pi/agent/EFFORTS.md` (covers both providers)
+- "last-used thinking level (per-model startup default)" → `projects/infvr/infvr-last-thinking.ts` (pure) · `extensions/infvr.ts` (`thinking_level_select` / `model_select` handlers → `settings.json` `modelThinkingLevels`)
 - "e2e (mock InfVR gateway + real pi)" → `projects/infvr/e2e.mjs` (pattern: `~/.pi/agent/projects/lmstudio/e2e.mjs`)
 - "model-endpoint access rules (Host/Origin/key)" → `InfVR/crates/core/src/gateway/access.rs`
 - "`GET /v1/models` handler" → `InfVR/crates/daemon/src/app/gateway.rs` (~line 1499)

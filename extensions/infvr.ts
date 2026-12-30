@@ -18,6 +18,10 @@
  *   ~/.pi/agent/efforts.json (override: $INFVR_EFFORTS_FILE, then $LM_STUDIO_EFFORTS_FILE).
  *   The InfVR gateway passes the field through to the engine unchanged; radiance consumes
  *   it via its preset's `reasoning-effort` / `reasoning-effort-map` params.
+ * - Last-used thinking level: every level change (shift+tab / `/thinking` / model
+ *   switch) is saved as the per-model startup level in settings.json's
+ *   `modelThinkingLevels`, so a fresh `pi` launch restores it instead of falling
+ *   back to pi's built-in `medium` (Ctrl+S only sets the global default).
  * - Endpoint: stored in pi's own settings.json under the "infvr" key (no separate config
  *   file); overridable with $INFVR_BASE_URL. An optional access key is sent as a bearer
  *   token; the loopback gateway does not require one.
@@ -33,6 +37,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { createInfvrApiKeyAuth } from "../projects/infvr/infvr-auth.ts";
 import { ensureInfvrCredential } from "../projects/infvr/infvr-credential.ts";
 import { lastUsedPatch, needsDefaultWrite } from "../projects/infvr/infvr-last-used.ts";
+import { lastThinkingPatch, needsThinkingWrite } from "../projects/infvr/infvr-last-thinking.ts";
 import { ensureModels, infvrEffortsFileUrl } from "../projects/infvr/infvr-efforts.ts";
 import type { EffortsFile } from "../projects/infvr/infvr-efforts.ts";
 import { promises as fs } from "node:fs";
@@ -158,6 +163,29 @@ async function persistLastUsedModel(model: { provider?: unknown; id?: unknown })
   }
 }
 
+/**
+ * Save the last-used thinking level for an InfVR model as its startup level
+ * (settings.json -> modelThinkingLevels["infvr/<id>"]). pi reads this key
+ * before the global defaultThinkingLevel and the built-in "medium" fallback
+ * on launch and on model switches, so the next session restores the level
+ * the user last used for that model. Skips the write when the stored value
+ * already matches. Non-fatal: a failed save must never break the switch.
+ */
+async function persistLastUsedThinking(
+  model: { provider?: unknown; id?: unknown },
+  level: unknown,
+): Promise<void> {
+  try {
+    const patch = lastThinkingPatch(model, level);
+    if (!patch) return;
+    const existing = await readSettingsFile();
+    if (!needsThinkingWrite(existing, patch)) return;
+    await persistInfvrSettings(patch);
+  } catch {
+    // keep the switch; the next level change retries the save
+  }
+}
+
 /** Write pi's settings.json, preserving every key the extension does not own. */
 async function persistInfvrSettings(patch: Record<string, unknown>): Promise<void> {
   const file = settingsFile();
@@ -230,8 +258,21 @@ export default async (pi: ExtensionAPI) => {
   // fresh restart restores it instead of falling back to the first model.
   // Fires only when the model actually changes; initial startup selection
   // does not emit model_select, so no spurious write happens at load.
-  pi.on("model_select", async (event) => {
+  pi.on("model_select", async (event, ctx) => {
     await persistLastUsedModel(event.model);
+    // Also record the effective level for the new model: a switch that keeps
+    // the same level emits no thinking_level_select, and the carried-over
+    // level would otherwise be lost on the next launch.
+    await persistLastUsedThinking(event.model, ctx.thinkingLevel);
+  });
+
+  // Persist the last-used thinking level per InfVR model on every change
+  // (shift+tab, /thinking, or a switch that clamps/restores the level), so a
+  // fresh restart restores it instead of falling back to "medium". Fires only
+  // when the effective level actually changes; during a model switch the
+  // agent state already points at the new model, so ctx.model is correct.
+  pi.on("thinking_level_select", async (event, ctx) => {
+    await persistLastUsedThinking(ctx.model, event.level);
   });
 
   pi.registerCommand("infvr", {

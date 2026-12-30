@@ -59,6 +59,10 @@ and on every `/model`/`/infvr` refresh.
 ## Usage
 
 - Switch levels at runtime: `shift+tab` or `/thinking <level>` in pi.
+- Startup level (InfVR): the last-used level is remembered per InfVR model in
+  `settings.json` (`modelThinkingLevels["infvr/<model>"]`) and restored on the
+  next launch — no Ctrl+S needed for InfVR models (Ctrl+S only sets the global
+  `defaultThinkingLevel`). LM Studio models keep the manual Ctrl+S behaviour.
 - For `infvr` the selected level is sent as `reasoning_effort` in the request body; the
   InfVR gateway forwards the field unchanged to the engine (radiance consumes it via its
   preset's `reasoning-effort` parameter). For `lmstudio` it is mapped to
