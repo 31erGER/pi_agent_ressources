@@ -153,7 +153,19 @@ test("toModelConfigs: produces a complete pi ProviderModelConfig shape", () => {
   assert.equal(model.id, "qwen3.8-27b");
   assert.equal(model.name, "qwen3.8-27b");
   assert.deepEqual(model.input, ["text"]);
-  assert.equal(model.reasoning, false);
+  // Changed by the reasoning-effort feature (plan 2026-12-28): every InfVR chat model is a
+  // reasoning model — the gateway passes reasoning_effort through to the engine.
+  assert.equal(model.reasoning, true);
+  assert.deepEqual(model.compat, { supportsReasoningEffort: true });
+  assert.deepEqual(model.thinkingLevelMap, {
+    off: "none",
+    minimal: "minimal",
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+    max: "xhigh",
+  });
   assert.deepEqual(model.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
   assert.equal(model.contextWindow, 32768);
   assert.equal(model.maxTokens, 8192);
@@ -334,4 +346,104 @@ test("mergeSettings: tolerates missing and nullish existing settings", () => {
     infvr: { baseUrl: DEFAULT_BASE_URL },
   });
   assert.deepEqual(mergeSettings(null, { a: 1 }), { a: 1 });
+});
+
+// --- Reasoning effort: shared ~/.pi/agent/efforts.json -> thinkingLevelMap (plan 2026-12-28) ---
+// Mirrors the LM Studio extension: every infvr chat model is a reasoning model; the per-level
+// values come from the shared efforts.json entry (auto-created with DEFAULT_ENTRY upstream by
+// ensureModels), null levels are hidden from pi's thinking-level UI and never sent.
+
+const FULL_DEFAULT_MAP = {
+  off: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "xhigh",
+};
+
+test("toModelConfigs: reasoning models expose the shared efforts mapping as thinkingLevelMap", () => {
+  const efforts = { m1: { off: "none", minimal: null, low: "low", medium: "medium", high: null, xhigh: "xhigh", max: null } };
+  const [m] = toModelConfigs([{ id: "m1", contextWindow: 1000 }], {}, efforts);
+  assert.equal(m.reasoning, true, "infvr chat models must be flagged as reasoning models");
+  assert.deepEqual(m.compat, { supportsReasoningEffort: true }, "compat must enable reasoning_effort");
+  assert.deepEqual(m.thinkingLevelMap, { off: "none", minimal: null, low: "low", medium: "medium", high: null, xhigh: "xhigh", max: null });
+});
+
+test("toModelConfigs: model ids missing from the efforts file get the full default map", () => {
+  const [m] = toModelConfigs([{ id: "brand-new-model" }], {}, {});
+  assert.deepEqual(m.thinkingLevelMap, FULL_DEFAULT_MAP);
+});
+
+test("toModelConfigs: no efforts argument at all still yields the default map (defensive)", () => {
+  const [m] = toModelConfigs([{ id: "brand-new-model" }], {});
+  assert.deepEqual(m.thinkingLevelMap, FULL_DEFAULT_MAP);
+});
+
+test("toModelConfigs: per-level null stays null (level hidden from the pi UI, never sent)", () => {
+  const efforts = { m1: { ...FULL_DEFAULT_MAP, high: null, max: null } };
+  const [m] = toModelConfigs([{ id: "m1" }], {}, efforts);
+  assert.equal(m.thinkingLevelMap.high, null);
+  assert.equal(m.thinkingLevelMap.max, null);
+  assert.equal(m.thinkingLevelMap.off, "none");
+});
+
+test("toModelConfigs: the efforts arg does not disturb context window handling", () => {
+  const [m] = toModelConfigs([{ id: "m1", contextWindow: 40000 }], {}, { m1: FULL_DEFAULT_MAP });
+  assert.equal(m.contextWindow, 40000);
+  assert.ok(m.maxTokens < 40000);
+});
+
+// resolveInfvrBaseUrl does not exist yet (TDD red): import it dynamically so the rest of the
+// suite still runs and each test fails with an explicit "not exported" message.
+async function loadResolveInfvrBaseUrl() {
+  const mod = await import("./infvr-catalog.ts");
+  assert.equal(
+    typeof mod.resolveInfvrBaseUrl,
+    "function",
+    "resolveInfvrBaseUrl is not exported by infvr-catalog.ts yet",
+  );
+  return mod.resolveInfvrBaseUrl;
+}
+
+test("resolveInfvrBaseUrl: INFVR_BASE_URL wins and is normalised to /v1", async () => {
+  const resolveInfvrBaseUrl = await loadResolveInfvrBaseUrl();
+  assert.equal(
+    resolveInfvrBaseUrl("http://127.0.0.1:9931", { infvr: { baseUrl: "http://127.0.0.1:8788/v1" } }),
+    "http://127.0.0.1:9931/v1",
+  );
+  assert.equal(
+    resolveInfvrBaseUrl(" http://127.0.0.1:9931/v1/ ", { infvr: {} }),
+    "http://127.0.0.1:9931/v1",
+  );
+});
+
+test("resolveInfvrBaseUrl: settings.json value used when the env var is unset or blank", async () => {
+  const resolveInfvrBaseUrl = await loadResolveInfvrBaseUrl();
+  assert.equal(
+    resolveInfvrBaseUrl(undefined, { infvr: { baseUrl: "http://host.example:1234/v1/" } }),
+    "http://host.example:1234/v1",
+  );
+  assert.equal(
+    resolveInfvrBaseUrl("   ", { infvr: { baseUrl: "http://host.example:1234" } }),
+    "http://host.example:1234/v1",
+  );
+});
+
+test("resolveInfvrBaseUrl: a rejected env value falls through to settings", async () => {
+  const resolveInfvrBaseUrl = await loadResolveInfvrBaseUrl();
+  // The bare prefill "http://127.0.0.1:" is rejected by normalizeBaseUrl (empty port -> 80).
+  assert.equal(
+    resolveInfvrBaseUrl("http://127.0.0.1:", { infvr: { baseUrl: "http://127.0.0.1:8787/v1" } }),
+    "http://127.0.0.1:8787/v1",
+  );
+});
+
+test("resolveInfvrBaseUrl: default when every source is empty or unusable", async () => {
+  const resolveInfvrBaseUrl = await loadResolveInfvrBaseUrl();
+  assert.equal(resolveInfvrBaseUrl(undefined, undefined), DEFAULT_BASE_URL);
+  assert.equal(resolveInfvrBaseUrl("http://127.0.0.1:", { infvr: { baseUrl: "   " } }), DEFAULT_BASE_URL);
+  assert.equal(resolveInfvrBaseUrl(undefined, null), DEFAULT_BASE_URL);
+  assert.equal(resolveInfvrBaseUrl(undefined, { infvr: 42 }), DEFAULT_BASE_URL);
 });

@@ -12,9 +12,15 @@
  *   out. Filtering is never silent: the /infvr command reports what was hidden.
  * - Engine start/stop is InfVR's job: requesting a model id makes the gateway
  *   load the matching preset. Pi only sends the id.
- * - Endpoint is stored in pi's own settings.json under the "infvr" key (no
- *   separate config file). An optional access key is sent as a bearer token;
- *   the loopback gateway does not require one.
+ * - Reasoning effort: every chat model is registered as a reasoning model, so pi's
+ *   thinking-level toggle (shift+tab) works and the selected level is sent per turn as
+ *   `reasoning_effort` — the same values as for LM Studio, from the SHARED
+ *   ~/.pi/agent/efforts.json (override: $INFVR_EFFORTS_FILE, then $LM_STUDIO_EFFORTS_FILE).
+ *   The InfVR gateway passes the field through to the engine unchanged; radiance consumes
+ *   it via its preset's `reasoning-effort` / `reasoning-effort-map` params.
+ * - Endpoint: stored in pi's own settings.json under the "infvr" key (no separate config
+ *   file); overridable with $INFVR_BASE_URL. An optional access key is sent as a bearer
+ *   token; the loopback gateway does not require one.
  *
  * /infvr re-points the provider at another endpoint and re-reads the model list.
  *
@@ -27,6 +33,8 @@ import type { Model } from "@earendil-works/pi-ai";
 import { createInfvrApiKeyAuth } from "../projects/infvr/infvr-auth.ts";
 import { ensureInfvrCredential } from "../projects/infvr/infvr-credential.ts";
 import { lastUsedPatch, needsDefaultWrite } from "../projects/infvr/infvr-last-used.ts";
+import { ensureModels, infvrEffortsFileUrl } from "../projects/infvr/infvr-efforts.ts";
+import type { EffortsFile } from "../projects/infvr/infvr-efforts.ts";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
@@ -35,6 +43,7 @@ import {
   normalizeBaseUrl,
   parseCatalog,
   resolveCapacityOverrides,
+  resolveInfvrBaseUrl,
   splitCatalog,
   toModelConfigs,
   mergeSettings,
@@ -45,6 +54,9 @@ const PROVIDER_ID = "infvr";
 const PROVIDER_NAME = "InfVR";
 const STARTUP_TIMEOUT_MS = 3000;
 const COMMAND_TIMEOUT_MS = 10_000;
+// Shared with the LM Studio provider: ~/.pi/agent/efforts.json (or $INFVR_EFFORTS_FILE /
+// $LM_STUDIO_EFFORTS_FILE) — see ~/.pi/agent/EFFORTS.md.
+const EFFORTS_URL = infvrEffortsFileUrl(import.meta.url);
 
 /** All InfVR chat models speak the OpenAI-compatible completions API. */
 type InfvrApi = "openai-completions";
@@ -52,11 +64,6 @@ type InfvrApi = "openai-completions";
 interface InfvrSettings {
   baseUrl?: string;
   apiKey?: string;
-}
-
-interface ResolvedSettings {
-  baseUrl: string;
-  apiKey: string;
 }
 
 function settingsFile(): string {
@@ -78,13 +85,10 @@ async function readSettingsFile(): Promise<Record<string, unknown>> {
   }
 }
 
-function readInfvrSettings(settings: Record<string, unknown>): ResolvedSettings {
+/** The optional access key (settings.json -> infvr.apiKey); blank when unset. */
+function readInfvrApiKey(settings: Record<string, unknown>): string {
   const raw = settings.infvr as InfvrSettings | undefined;
-  const stored = typeof raw?.baseUrl === "string" ? raw.baseUrl.trim() : "";
-  return {
-    baseUrl: stored === "" ? DEFAULT_BASE_URL : stored,
-    apiKey: typeof raw?.apiKey === "string" ? raw.apiKey.trim() : "",
-  };
+  return typeof raw?.apiKey === "string" ? raw.apiKey.trim() : "";
 }
 
 /** Fetch the gateway catalog, keeping the per-model context length InfVR publishes. */
@@ -166,14 +170,16 @@ async function persistInfvrSettings(patch: Record<string, unknown>): Promise<voi
 }
 
 export default async (pi: ExtensionAPI) => {
-  const current = readInfvrSettings(await readSettingsFile());
+  const settings = await readSettingsFile();
+  // $INFVR_BASE_URL > settings.json (infvr.baseUrl) > DEFAULT_BASE_URL.
+  const current = { baseUrl: resolveInfvrBaseUrl(process.env.INFVR_BASE_URL, settings), apiKey: readInfvrApiKey(settings) };
   await ensureStoredCredential(current.apiKey);
 
   // Pre-fetch at startup so models are already listed when /model opens.
   // Non-fatal: if the gateway is down, the refresh retries when /model opens.
   let initial: Model<InfvrApi>[] = [];
-  const stamp = (entries: CatalogEntry[], baseUrl: string): Model<InfvrApi>[] =>
-    toModelConfigs(entries, resolveCapacityOverrides(process.env)).map((model) => ({
+  const stamp = (entries: CatalogEntry[], baseUrl: string, efforts?: EffortsFile): Model<InfvrApi>[] =>
+    toModelConfigs(entries, resolveCapacityOverrides(process.env), efforts).map((model) => ({
       ...model,
       // Native pi-ai Model requires api/provider/baseUrl stamped per model.
       api: "openai-completions" as const,
@@ -183,7 +189,11 @@ export default async (pi: ExtensionAPI) => {
 
   try {
     const entries = await fetchCatalog(current.baseUrl, current.apiKey, AbortSignal.timeout(STARTUP_TIMEOUT_MS));
-    initial = stamp(splitCatalog(entries).shown, current.baseUrl);
+    const shown = splitCatalog(entries).shown;
+    // Auto-create/backfill efforts entries for the live ids (shared file with LM Studio);
+    // never throws — a failed load just means the default entry is used in memory.
+    const efforts = await ensureModels(EFFORTS_URL, shown.map((entry) => entry.id));
+    initial = stamp(shown, current.baseUrl, efforts);
   } catch {
     // leave empty; the picker refresh will retry
   }
@@ -206,7 +216,9 @@ export default async (pi: ExtensionAPI) => {
         // published on failure, so the previous list is kept instead of being dropped.
         fetchModels: async (context) => {
           const entries = await fetchCatalog(baseUrl, apiKey, context.signal);
-          return stamp(splitCatalog(entries).shown, baseUrl);
+          const shown = splitCatalog(entries).shown;
+          const efforts = await ensureModels(EFFORTS_URL, shown.map((entry) => entry.id));
+          return stamp(shown, baseUrl, efforts);
         },
       }),
     );
@@ -252,9 +264,10 @@ export default async (pi: ExtensionAPI) => {
         }
 
         const { shown, hidden } = splitCatalog(entries);
+        const efforts = await ensureModels(EFFORTS_URL, shown.map((entry) => entry.id));
         await persistInfvrSettings({ infvr: { baseUrl, apiKey: current.apiKey } });
         current = { baseUrl, apiKey: current.apiKey };
-        initial = stamp(shown, baseUrl);
+        initial = stamp(shown, baseUrl, efforts);
         register(baseUrl, current.apiKey);
 
         await ctx.modelRegistry.refresh({

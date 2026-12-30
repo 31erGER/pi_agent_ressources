@@ -1,6 +1,8 @@
 // InfVR catalog logic — pure module, deliberately free of any `pi` imports so it stays
 // unit-testable in isolation (see ./infvr.test.mjs). The pi-specific wiring lives in
 // ~/.pi/agent/extensions/infvr.ts and imports from here.
+import { DEFAULT_ENTRY, entryToThinkingLevelMap } from "./infvr-efforts.ts";
+import type { EffortsFile } from "./infvr-efforts.ts";
 
 /** Prefilled into the `/infvr` editor so the user only has to complete the port. */
 export const PREFILL = "http://127.0.0.1:";
@@ -151,6 +153,34 @@ export function normalizeBaseUrl(input: string): string {
   return url.toString().replace(/\/$/, "");
 }
 
+/**
+ * Resolve the InfVR model endpoint:
+ *   1. `$INFVR_BASE_URL` (env var — e.g. a second gateway or the e2e mock)
+ *   2. `settings.json` -> `infvr.baseUrl` (persisted by `/infvr`)
+ *   3. {@link DEFAULT_BASE_URL}
+ * Non-empty values pass through {@link normalizeBaseUrl}; a value it rejects (bare prefill,
+ * empty loopback port) falls through to the next source instead of locking pi out.
+ */
+export function resolveInfvrBaseUrl(
+  envRaw: string | undefined,
+  settings: Record<string, unknown> | null | undefined,
+): string {
+  const block =
+    typeof settings?.infvr === "object" && settings.infvr !== null
+      ? (settings.infvr as Record<string, unknown>)
+      : undefined;
+  const candidates: Array<string | undefined> = [envRaw, block?.baseUrl as string | undefined];
+  for (const raw of candidates) {
+    if (typeof raw !== "string" || raw.trim() === "") continue;
+    try {
+      return normalizeBaseUrl(raw);
+    } catch {
+      // rejected value — try the next source
+    }
+  }
+  return DEFAULT_BASE_URL;
+}
+
 /** True when a model id looks like a non-chat model rather than an LLM. */
 export function isProbablyNonChat(id: string): boolean {
   const lower = (id ?? "").toLowerCase();
@@ -192,12 +222,24 @@ export function splitCatalog<T extends string | CatalogEntry>(items: T[]): Catal
   return { shown, hidden };
 }
 
+/**
+ * OpenAI-compatible chat compat for InfVR models. `supportsReasoningEffort` is what makes
+ * pi-ai's openai-completions builder send `reasoning_effort` in the request body (it requires
+ * BOTH `model.reasoning` and this flag); the values come from the shared efforts.json.
+ * The InfVR gateway passes the field through to the engine unchanged (radiance consumes it
+ * via its preset's `reasoning-effort` / `reasoning-effort-map` params).
+ */
+export const REASONING_EFFORT_COMPAT = { supportsReasoningEffort: true } as const;
+
 export interface ModelConfig {
   id: string;
   name: string;
   input: Array<"text" | "image">;
   cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
   reasoning: boolean;
+  compat: typeof REASONING_EFFORT_COMPAT;
+  /** pi thinking level -> value sent as `reasoning_effort` (null = level disabled/hidden). */
+  thinkingLevelMap: Record<string, string | null>;
   contextWindow: number;
   maxTokens: number;
 }
@@ -214,8 +256,19 @@ function asEntry(entry: string | CatalogEntry): CatalogEntry {
  * specific model > `DEFAULT_CONTEXT_WINDOW`. InfVR reports max output tokens nowhere,
  * so the output cap is the only genuinely assumed number; it is clamped to the
  * context window so pi can never ask the engine for more output than the model holds.
+ *
+ * Reasoning effort: every InfVR chat model is a reasoning model — the gateway forwards
+ * a top-level `reasoning_effort` to whichever engine serves the preset (OpenAI-, vLLM-,
+ * llama.cpp- and Radiance-flavoured requests all carry it; radiance remaps values via its
+ * preset's `reasoning-effort-map`). `efforts` (the shared ~/.pi/agent/efforts.json map)
+ * supplies the per-level values; ids missing from it get `DEFAULT_ENTRY`, and a `null`
+ * level hides that level from pi's thinking-level UI and is never sent.
  */
-export function toModelConfigs(entries: Array<string | CatalogEntry>, overrides: ModelConfigOverrides = {}): ModelConfig[] {
+export function toModelConfigs(
+  entries: Array<string | CatalogEntry>,
+  overrides: ModelConfigOverrides = {},
+  efforts?: EffortsFile,
+): ModelConfig[] {
   return (entries ?? []).map((item) => {
     const entry = asEntry(item);
     const contextWindow = overrides.contextWindow ?? entry.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
@@ -225,7 +278,9 @@ export function toModelConfigs(entries: Array<string | CatalogEntry>, overrides:
       name: entry.id,
       input: ["text"] as Array<"text" | "image">,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      reasoning: false,
+      reasoning: true,
+      compat: REASONING_EFFORT_COMPAT,
+      thinkingLevelMap: entryToThinkingLevelMap(efforts?.[entry.id] ?? DEFAULT_ENTRY),
       contextWindow,
       // Leave at least one token of room for the prompt inside the window.
       maxTokens: Math.min(requestedMaxTokens, contextWindow - 1),

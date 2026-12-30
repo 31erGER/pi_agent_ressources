@@ -17,11 +17,14 @@
 - `~/apps/infvr-server/{infvr-server,konfiguration,daten}` — deployed server, settings, presets
 
 ## Domain-to-Path Mapping
-- "provider extension / wiring" → `~/.pi/agent/extensions/infvr.ts` (to create)
-- "catalog mapping + filtering (pure, no pi imports)" → `projects/infvr/infvr-catalog.ts` (to create)
-- "unit tests" → `projects/infvr/infvr.test.mjs` (to create)
+- "provider extension / wiring" → `~/.pi/agent/extensions/infvr.ts`
+- "catalog mapping + filtering (pure, no pi imports)" → `projects/infvr/infvr-catalog.ts`
+- "unit tests" → `projects/infvr/infvr.test.mjs` + `projects/infvr/infvr-efforts.test.mjs`
 - "endpoint config (baseUrl, optional access key)" → `projects/infvr/config.json` (created at runtime)
 - "reference provider (model discovery + refresh command)" → `~/.pi/agent/extensions/lmstudio.ts`
+- "reasoning effort (per-model level→value map)" → `~/.pi/agent/efforts.json` (shared file, user-edited) · shared pure logic `~/.pi/agent/projects/lmstudio/lmstudio-efforts.ts` (read-only) · infvr adapter `projects/infvr/infvr-efforts.ts` (env chain `INFVR_EFFORTS_FILE` → `LM_STUDIO_EFFORTS_FILE` → default)
+- "reasoning-effort user docs" → `~/.pi/agent/EFFORTS.md` (covers both providers)
+- "e2e (mock InfVR gateway + real pi)" → `projects/infvr/e2e.mjs` (pattern: `~/.pi/agent/projects/lmstudio/e2e.mjs`)
 - "model-endpoint access rules (Host/Origin/key)" → `InfVR/crates/core/src/gateway/access.rs`
 - "`GET /v1/models` handler" → `InfVR/crates/daemon/src/app/gateway.rs` (~line 1499)
 - "control RPC dispatch (`status`, `gateway.status`, `presets.list`, `catalog.list`)" → `InfVR/crates/daemon/src/app.rs:2477`
@@ -32,4 +35,5 @@
 - Live model list: `curl -s http://127.0.0.1:8788/v1/models | jq '.data | length'`
 - Gateway status (richer than /v1/models): `curl -s -X POST http://127.0.0.1:8787/api/rpc -H 'Content-Type: application/json' -d '{"method":"gateway.status","params":{}}'`
 - Extension discovered + models listed: `pi --list-models 2>&1 | rg -i infvr` (or `/reload` inside a session)
+- E2E (mock gateway + real pi, asserts `reasoning_effort` per thinking level): `node /home/julian/.pi/agent/projects/infvr/e2e.mjs`
 - No lint, no build step (runtime type-stripping)
