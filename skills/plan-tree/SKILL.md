@@ -1,6 +1,6 @@
 ---
 name: plan-tree
-description: Plan huge, multi-part changes as a recursive plan tree: one stable master plan plus one small, confirmable child plan at a time. Use when a request spans multiple subsystems, is too big for a single .pi/PLAN.md, or needs sequential workstreams with dependencies. Builds on the `plan` skill (load it too for the single-plan phases, checklist bookkeeping, and confirmation dialog).
+description: "Plan huge, multi-part changes as a recursive plan tree: one stable master plan plus one small, confirmable child plan at a time. Use when a request spans multiple subsystems, is too big for a single .pi/PLAN.md, or needs sequential workstreams with dependencies. Builds on the `plan` skill (load it too for the single-plan phases, checklist bookkeeping, and confirmation dialog)."
 ---
 
 # Skill: Plan Tree (recursive planning for huge changes)
