@@ -7,9 +7,10 @@
  * turn settle AND confirmation prompt. One chime at a time (shared state).
  *
  * On settle it also raises a visual toast (notify-send → freedesktop D-Bus):
- * title = the session name if set via /name (fallback "Pi"); under Paperclip
- * (PAPERCLIP_* env) it says "Paperclip" + the agent's human-readable name
- * (fetched via GET /api/agents/me, short ID as fallback; no company).
+ * title "Turn done", body "Session: <session name>" (fallback "Pi"); under
+ * Paperclip (PAPERCLIP_* env) it says "Paperclip" + the agent's
+ * human-readable name (fetched via GET /api/agents/me, short ID as fallback;
+ * no company). Dialog extensions pass their own title/body.
  *
  * Playback runs as a detached, unref'd daemon (ffplay): the handler returns
  * immediately, no stdio is piped, and the sound survives Pi exiting.
@@ -22,7 +23,6 @@ import { trackExtensionRun } from "./stats.ts"; // global usage counter (stats e
 // ── Global settings ──────────────────────────────────────────────────────────
 const VOLUME = 100; // 0–100, maps 1:1 to ffplay -volume; 0 = mute
 const TOAST = true; // visual toast on settle (independent of VOLUME)
-const TOAST_BODY = "Turn done"; // default body = normal turn finished; dialog extensions pass their own
 
 const WAV_PATH = "/home/julian/.pi/agent/notification/notification.wav";
 const PLAYER = "ffplay";
@@ -58,7 +58,7 @@ export function chime(): void {
 /** Fire-and-forget visual toast via notify-send (freedesktop D-Bus).
  *  Short-lived child, unref'd; no notify-send / no session bus → silent no-op.
  *  (Counted by the chime's trackExtensionRun — one settle = one run.) */
-export function toast(title: string, body: string = TOAST_BODY): void {
+export function toast(title: string, body: string): void {
   if (!TOAST) return;
   const child = spawn(
     "notify-send",
@@ -113,6 +113,6 @@ export default function (pi: ExtensionAPI): void {
       );
       return;
     }
-    toast(pi.getSessionName() ?? "Pi"); // /name, if set
+    toast("Turn done", `Session: ${pi.getSessionName() ?? "Pi"}`); // /name, if set
   });
 }

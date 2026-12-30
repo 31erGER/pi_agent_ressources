@@ -10,14 +10,18 @@
 >
 > **Addition (2026-12-24):** On settle, also show a **visual desktop toast**
 > (freedesktop/`notify-send`) that identifies the context: plain Pi TUI →
-> title = session name if set via `/name` (fallback "Pi"); Paperclip-managed
-> run → "Paperclip" + the agent's **human-readable name** (fetched from the
-> Paperclip API, short ID as fallback; no company).
+> title "Turn done", body "Session: <session name>" if set via `/name`
+> (fallback "Pi"); Paperclip-managed run → "Paperclip" + the agent's
+> **human-readable name** (fetched from the Paperclip API, short ID as
+> fallback; no company).
 >
-> **Refinement (2026-12-24):** the toast body says *what* needs me, per Pi TUI
-> scenario: normal turn → "Turn done"; risky-bash confirmation dialog →
-> "Command-Confirmation needed"; plan-confirmation dialog → "Plan needs
-> confirmation". Paperclip branch unaffected.
+> **Refinement (2026-12-24):** dialog toasts keep their own title/body:
+> risky-bash confirmation dialog → session-name title + "Command-Confirmation
+> needed"; plan-confirmation dialog → session-name title + "Plan needs
+> confirmation". Paperclip branch unaffected. (2026-12-30: the settle toast
+> was reworked from title=session-name/body="Turn done" to
+> title="Turn done"/body="Session: <session name>" — `toast()` is now a plain
+> `toast(title, body)` with no defaults or prefixing.)
 
 ## 2. Technical Architecture & Data Flow
 - **Core Mechanism:** A single-file Pi extension registers one notification-only
@@ -28,23 +32,24 @@
   VOLUME` (ffplay's native 0–100 range). The handler returns immediately; the
   OS owns the player ("daemon" semantics: new process group, no handles held,
   survives Pi exit, no event-loop or TUI interference). The same handler then
-  calls `toast(title)`: a second fire-and-forget `notify-send` spawn (same
-  detached/unref pattern) → session D-Bus → Plasma toast. Title =
-  `pi.getSessionName() ?? "Pi"`; when `PAPERCLIP_AGENT_ID` is set, title =
+  calls `toast(title, body)`: a second fire-and-forget `notify-send` spawn
+  (same detached/unref pattern) → session D-Bus → Plasma toast. Settle:
+  title = "Turn done", body = `Session: ${pi.getSessionName() ?? "Pi"}`;
+  when `PAPERCLIP_AGENT_ID` is set, title =
   "Paperclip" and body = the agent's human-readable name, resolved by
   `paperclipAgentName()` via `GET {PAPERCLIP_API_URL}/api/agents/me` with
   `Authorization: Bearer {PAPERCLIP_API_KEY}` (1.5 s `AbortSignal` cap,
   successes cached for the process lifetime, failures retry next settle);
   fallback body = `Agent <8-char ID>`. Company is intentionally dropped.
   Toast is independent of `VOLUME` (own `TOAST` toggle). Bodies per
-  scenario (2026-12-24): settle → "Turn done" (the `TOAST_BODY` default);
+  scenario (2026-12-24, settle reworked 2026-12-30): settle → title "Turn done", body "Session: <session name>";
   risky-bash dialog → "Command-Confirmation needed" (call at the existing
   `ringBell()` spot in confirmation-dialog.ts); plan dialog → "Plan needs
   confirmation" (call in plan-confirm.ts `runPlanConfirmation`, after the TUI
   guard; title via new `setSessionTitle()` seam since a tool's ctx has no
   session name).
 - **Data / Control Flow:**
-  `Pi core (run settles) -> agent_settled event -> extension handler (guard: aborted?) -> spawn ffplay detached+unref -> daemon plays WAV -> exit; -> toast(getSessionName() ?? "Pi" | Paperclip branch) -> spawn notify-send detached+unref -> Plasma toast`
+  `Pi core (run settles) -> agent_settled event -> extension handler (guard: aborted?) -> spawn ffplay detached+unref -> daemon plays WAV -> exit; -> toast("Turn done", "Session: <session name>" | Paperclip branch) -> spawn notify-send detached+unref -> Plasma toast`
 - **Decisions (final, approved by user):**
   1. Play the existing `notification.wav` directly — no mp3 conversion (user
      veto of the conversion default: "allright use the .wav").
@@ -75,7 +80,7 @@
      fresh Pi session.
 
 ## 3. Surgical File Map (Strict Scope Boundary)
-- `~/.pi/agent/extensions/notify-on-settle.ts` (done, ~120 lines: `VOLUME`/`TOAST`/`TOAST_BODY` globals, `WAV_PATH`, daemon `chime()` + `toast()` spawners, exported `paperclipAgentName()` (API name resolution + success-only cache), `agent_settled` handler in default-export factory. **Note:** the old `~/.pi/projects/audio-notification/` path no longer exists; the file lives only in the global auto-discovery dir `~/.pi/agent/extensions/`)- `~/.pi/agent/settings.json` (CLEANED 2026-12-24: stale `extensions` entry — dead `/home/julian/.pi/projects/audio-notification/notify-on-settle.ts` path — removed; key deleted, default `[]` restored; all other keys verified byte-identical; loading always relied on `~/.pi/agent/extensions/` auto-discovery)
+- `~/.pi/agent/extensions/notify-on-settle.ts` (done, ~120 lines: `VOLUME`/`TOAST` globals, `WAV_PATH`, daemon `chime()` + `toast()` spawners, exported `paperclipAgentName()` (API name resolution + success-only cache), `agent_settled` handler in default-export factory. **Note:** the old `~/.pi/projects/audio-notification/` path no longer exists; the file lives only in the global auto-discovery dir `~/.pi/agent/extensions/`)- `~/.pi/agent/settings.json` (CLEANED 2026-12-24: stale `extensions` entry — dead `/home/julian/.pi/projects/audio-notification/notify-on-settle.ts` path — removed; key deleted, default `[]` restored; all other keys verified byte-identical; loading always relied on `~/.pi/agent/extensions/` auto-discovery)
 - `~/.pi/agent/notification/notification.wav` (pre-existing 562 KB asset; referenced by absolute path, unmodified)
 
 ## 4. Atomic Execution Checklist
@@ -87,6 +92,7 @@
 - [x] **Step 5 (done, 2026-12-24):** Toast: `notify-send` test toast verified on Plasma 6.6.7 (exit 0, user confirmed look); `toast(title, body?)` + session-name/Paperclip wiring added per plan `.pi/PLAN.md` — verified: jiti load check OK + shimmed E2E (session-name title, aborted silent, Paperclip branch, chime args intact).
 - [x] **Step 6 (done, 2026-12-24):** Per-scenario toast bodies — "Turn done" / "Command-Confirmation needed" (confirmation-dialog bell spot) / "Plan needs confirmation" (plan-confirm `runPlanConfirmation` + `setSessionTitle` seam). Verified: jiti loads OK for all 3 files; per-scenario shimmed E2Es green; full regression re-run green after user approval (`REGRESSION OK: 1 Turn done · 2 aborted silent · 3 paperclip unchanged · 4 Command-Confirmation needed · 5 Plan needs confirmation · 6 chime x3`); diffs vs baseline contain only the planned lines.
 - [x] **Step 7 (done, 2026-12-24):** Paperclip toast shows the agent's human-readable name, company dropped — `paperclipAgentName()` fetches `GET {PAPERCLIP_API_URL}/api/agents/me` (Bearer `PAPERCLIP_API_KEY`, 1.5 s cap, success-only cache); branch gates on `PAPERCLIP_AGENT_ID` only; fallback `Agent <8>`. Verified: jiti LOAD OK; diff = planned lines only; E2E vs local mock API — name toast `"NOTIFY -a Pi Paperclip Julian's Coder"`, exactly 1 API hit across 2 settles (cache), `Authorization: Bearer test-key`, path `/api/agents/me`; dead URL → fallback `Agent 12345678`; TUI `"Turn done"` + aborted-silence unchanged.
+- [x] **Step 8 (done, 2026-12-30):** Settle toast reworked — title "Turn done", body "Session: <session name>" (fallback "Pi"). `toast(title, body)` is plain (no default/prefixing, so dialog toasts keep their own bodies); Paperclip branch untouched. Verified: shimmed E2E (named/unnamed/aborted/Paperclip fallback/dialog toast) all green; jiti LOAD OK for all 4 importing extensions. User's intermediate edit had left the settle call passing only the session name (`Session: undefined`) and prefixed every dialog body — fixed by making the settle call explicit.
 
 ## 5. Negative Knowledge (Guardrails & Taboos)
 - **Do NOT touch:** `~/.pi/agent/extensions/lmstudio.ts`, `~/.pi/agent/extensions/token-counter.ts`, `stats.ts`, `notification.wav`, anything under `~/.pi/agent/install/`, other keys in `settings.json`. `confirmation-dialog.ts` / `plan-confirm.ts`: toast call(s) are in scope (user-requested 2026-12-24); everything else in those files (risk rules, dialog logic, timeouts) stays untouched.
@@ -105,4 +111,4 @@
 ## 6. Next Immediate Action
 - **Status:** IMPLEMENTED & VERIFIED (chime + toast: 3-scenario TUI bodies, Paperclip agent-name body with API fallback). No open items.
 - **Future cleanup (optional, Paperclip repo):** runner injects `PAPERCLIP_AGENT_NAME` → extension could drop the API fetch.
-- **To tweak:** `VOLUME` / `TOAST` / `TOAST_BODY` at the top of `notify-on-settle.ts`, then `/reload` or restart Pi.
+- **To tweak:** `VOLUME` / `TOAST` at the top of `notify-on-settle.ts`, then `/reload` or restart Pi. Settle toast text is in the `agent_settled` handler (`toast("Turn done", ...)`).

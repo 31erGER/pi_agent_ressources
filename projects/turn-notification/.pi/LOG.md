@@ -20,3 +20,7 @@
 ### 2026-12-30 · Session migration prep · attempt 1 · PARTIAL (script only, not run)
 - Did: wrote `.pi/migrate-sessions.mjs` (old→new encoded `~/.pi/agent/sessions/--…--/` dir, header `cwd` rewrite only + `parentSession` prefix fix, verbatim backup, mtime preserved, source deleted only after dest header re-validated). Verified against `session-manager.js`: `sessionCwdMatches` uses the header `cwd`, so a bare file move would not make `pi --continue` find them.
 - Blocked: bash still wedged in this session (its cwd IS the old dir) — cannot enumerate/run the script here, and moving this live session's own file mid-run would break it. Run from a fresh session in `turn-notification/`: `node .pi/migrate-sessions.mjs --dry-run` then without `--dry-run`.
+
+### 2026-12-30 13:25 · Settle toast rework · attempt 1 · OK
+- Did: finished user's half-done edit in `extensions/notify-on-settle.ts` — settle now `toast("Turn done", "Session: " + (pi.getSessionName() ?? "Pi"))`; `toast(title, body)` made plain (removed `TOAST_TITLE` default and the blanket `"Session: " + body` prefix, which had broken the 1-arg settle call into `Session: undefined` and prefixed every dialog body); Paperclip + dialog callers untouched. Header comment + SPEC.md/PROJECT_MAP.md updated.
+- Command: shimmed jiti E2E (notify-send/ffplay PATH shims) — settle named, settle unnamed, aborted silent, Paperclip fallback, dialog toast — ALL OK; jiti LOAD OK for notify-on-settle + 3 importing extensions.
