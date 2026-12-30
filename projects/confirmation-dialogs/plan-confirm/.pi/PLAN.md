@@ -15,7 +15,7 @@ The plan skill's Phase 5 handoff should use a confirmation dialog with a 5-minut
 
 ## 3. Surgical File Map (Strict Scope Boundary)
 - `extensions/plan-confirm.ts` (Symbols: `confirmPlanTool`, `askCustomDialog`, `askConfirmFallback`, `runPlanConfirmation`)
-- `projects/plan-confirm/test/plan-confirm.test.mjs` (Symbol: `customCtx` harness)
+- `projects/confirmation-dialogs/plan-confirm/test/plan-confirm.test.mjs` (Symbol: `customCtx` harness)
 - `skills/plan/SKILL.md` (Phase 5, Phase 6 gate)
 
 ## 4. Atomic Execution Checklist

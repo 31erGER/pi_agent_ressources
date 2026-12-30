@@ -15,8 +15,8 @@ import confirmationDialog, {
   findRisk,
   renderCommandLines,
   setChime,
-} from "../../../extensions/confirmation-dialog.ts";
-import { chime as realChime } from "../../../extensions/notify-on-settle.ts";
+} from "../../../../extensions/confirmation-dialog.ts";
+import { chime as realChime } from "../../../../extensions/notify-on-settle.ts";
 
 function makePi() {
   const handlers: Record<string, Array<(e: any, ctx: any) => unknown>> = {};
@@ -129,10 +129,42 @@ test("classify: plain git passes, data-loss git asks", () => {
 });
 
 test("classify: recursive rm asks, plain rm passes", () => {
-  assert.ok(classify("rm -rf /tmp/x"));
+  assert.ok(classify("rm -rf ./build"));
   assert.ok(classify("rm -r dir"));
   assert.equal(classify("rm file.txt"), null);
   assert.equal(classify("echo hello"), null);
+});
+
+test("classify: recursive rm fully inside /tmp is exempt, anything else still asks", () => {
+  // exempt: every target strictly inside /tmp (the agent's playground)
+  assert.equal(classify("rm -rf /tmp/x"), null);
+  assert.equal(classify("rm -r /tmp/build-123"), null);
+  assert.equal(classify("rm -rf /tmp/a /tmp/b"), null);
+  assert.equal(classify("rm -rf -- /tmp/x"), null);
+  assert.equal(classify('rm -rf "/tmp/my dir"'), null);
+  assert.equal(classify("rm -rf /tmp/x*"), null);
+  assert.equal(classify("rm -rf /tmp//x"), null);
+  assert.equal(classify("rm -rf /tmp/x && rm -rf /tmp/y"), null);
+  // still asks
+  assert.ok(classify("rm -rf /tmp"), "/tmp itself is not a child of /tmp");
+  assert.ok(classify("rm -rf /tmp/"), "trailing slash still means /tmp itself");
+  assert.ok(classify("rm -rf /tmpfoo/x"), "prefix lookalike");
+  assert.ok(classify("rm -rf /tmp/x /home/julian/x"), "mixed targets");
+  assert.ok(classify("rm -rf /tmp/../etc"), "escapes via ..");
+  assert.ok(classify("rm -rf /tmp/x/../y"), ".. anywhere is rejected (symlink escape)");
+  assert.ok(classify("rm -rf $TMPDIR/x"), "unexpanded variable is not provably /tmp");
+  assert.ok(classify("rm -rf ~/x"), "~ is not /tmp");
+  assert.ok(classify("rm -rf tmp/x"), "relative tmp is not system /tmp");
+  assert.ok(classify("rm -rf /tmp/x && rm -rf /etc"), "second call outside /tmp");
+  assert.ok(classify("rm -rf"), "no targets at all");
+  // mixed with another catchable command: the /tmp exemption must not
+  // swallow the rest of the command line
+  assert.ok(classify("rm -rf /tmp/x; git reset --hard"), "/tmp rm + risky git");
+  assert.ok(classify("rm -rf /tmp/x && git clean -fd"), "/tmp rm + git clean");
+  assert.ok(classify("git stash drop; rm -rf /tmp/x"), "risky git before /tmp rm");
+  assert.ok(classify("rm -rf /tmp/x; rm -rf /tmp/y; rm -rf /etc"), "two /tmp rms, then outside");
+  assert.ok(classify("rm -rf /tmp/x && rm -rf /tmp/../etc"), "second rm escapes via ..");
+  assert.equal(classify("rm -rf /tmp/x && git status"), null, "/tmp rm + safe git passes");
 });
 
 // ── bell: the new behavior ───────────────────────────────────────────────────
@@ -162,7 +194,7 @@ test("rings the bell once on decline and still blocks", async (t) => {
     calls.push("confirm");
     return false;
   });
-  const res = await runBash(handlers, "rm -rf /tmp/x", ctx);
+  const res = await runBash(handlers, "rm -rf ./build", ctx);
   assert.equal(res?.block, true, "declined -> blocked");
   assert.ok(res?.reason, "block carries a reason");
   assert.deepEqual(calls, ["chime", "confirm"]);
@@ -181,6 +213,51 @@ test("safe command: no bell, no dialog", async (t) => {
   const res = await runBash(handlers, "git status", ctx);
   assert.equal(res, undefined);
   assert.equal(calls.length, 0, "no bell, no dialog for safe commands");
+});
+
+test("recursive rm fully inside /tmp: no bell, no dialog", async (t) => {
+  t.after(() => setChime(null));
+  const { pi, handlers } = makePi();
+  confirmationDialog(pi);
+  const calls: string[] = [];
+  setChime(() => calls.push("chime"));
+  const ctx = makeCtx(async () => {
+    calls.push("confirm");
+    return true;
+  });
+  const res = await runBash(handlers, "rm -rf /tmp/playground && rm -rf /tmp/other", ctx);
+  assert.equal(res, undefined);
+  assert.equal(calls.length, 0, "no bell, no dialog for /tmp-only deletions");
+});
+
+test("mixed /tmp rm + risky git: dialog still prints and decline blocks", async (t) => {
+  t.after(() => setChime(null));
+  const { pi, handlers } = makePi();
+  confirmationDialog(pi);
+  const calls: string[] = [];
+  setChime(() => calls.push("chime"));
+  const ctx = makeCtx(async () => {
+    calls.push("confirm");
+    return false;
+  });
+  const res = await runBash(handlers, "rm -rf /tmp/playground; git reset --hard", ctx);
+  assert.equal(res?.block, true, "declined mixed command -> blocked");
+  assert.deepEqual(calls, ["chime", "confirm"], "bell + dialog fire despite the exempt /tmp part");
+});
+
+test("mixed /tmp rm + rm outside /tmp: dialog still prints and decline blocks", async (t) => {
+  t.after(() => setChime(null));
+  const { pi, handlers } = makePi();
+  confirmationDialog(pi);
+  const calls: string[] = [];
+  setChime(() => calls.push("chime"));
+  const ctx = makeCtx(async () => {
+    calls.push("confirm");
+    return false;
+  });
+  const res = await runBash(handlers, "rm -rf /tmp/playground && rm -rf ./build", ctx);
+  assert.equal(res?.block, true, "declined mixed command -> blocked");
+  assert.deepEqual(calls, ["chime", "confirm"], "bell + dialog fire for the non-/tmp rm");
 });
 
 test("no UI (print/JSON mode): blocked, and no bell (nothing to interact with)", async (t) => {
@@ -261,10 +338,21 @@ test("findRisk: highlights only the risky invocation in a compound command", () 
 });
 
 test("findRisk: rm span starts at rm, not at the preceding separator", () => {
-  const cmd = "echo hi && rm -rf /tmp/x";
+  const cmd = "echo hi && rm -rf ./build";
   const hit = findRisk(cmd);
   assert.ok(hit);
-  assert.equal(cmd.slice(hit.start, hit.end), "rm -rf /tmp/x");
+  assert.equal(cmd.slice(hit.start, hit.end), "rm -rf ./build");
+});
+
+test("findRisk: mixed command highlights only the risky part, not the /tmp rm", () => {
+  const cmd = "rm -rf /tmp/x; git reset --hard";
+  const hit = findRisk(cmd);
+  assert.ok(hit);
+  assert.equal(cmd.slice(hit.start, hit.end), "git reset --hard");
+  const cmd2 = "rm -rf /tmp/x && rm -rf ./build";
+  const hit2 = findRisk(cmd2);
+  assert.ok(hit2);
+  assert.equal(cmd2.slice(hit2.start, hit2.end), "rm -rf ./build");
 });
 
 test("findRisk: sudo prefix stays outside the highlighted span", () => {
@@ -331,7 +419,7 @@ test("dialog (ui.custom): down + enter selects No and blocks", async (t) => {
   confirmationDialog(pi);
   setChime(() => {});
   const { ctx, captured } = makeCustomCtx(["\x1b[B", "\r"]);
-  const res = await runBash(handlers, "rm -rf /tmp/x", ctx);
+  const res = await runBash(handlers, "rm -rf ./build", ctx);
   assert.equal(res?.block, true);
   const rendered = captured.component.render(80).join("\n");
   assert.match(rendered, /<accent>→ <\/accent><accent>No<\/accent>/);

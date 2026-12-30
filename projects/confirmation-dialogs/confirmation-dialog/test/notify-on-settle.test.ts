@@ -9,7 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import notifyOnSettle, { chime } from "../../../extensions/notify-on-settle.ts";
+import notifyOnSettle, { chime } from "../../../../extensions/notify-on-settle.ts";
 
 test("chime is exported as a function (used by confirmation-dialog)", () => {
   assert.equal(typeof chime, "function");

@@ -28,10 +28,11 @@
  *   isError and the agent must fall back to waiting for an explicit chat
  *   go-ahead. It never auto-approves without a UI.
  *
- * Tests: ~/.pi/agent/projects/plan-confirm/test/  (node --test test/)
+ * Tests: ~/.pi/agent/projects/confirmation-dialogs/plan-confirm/test/  (node --test test/)
  */
 
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { toast } from "./notify-on-settle.ts"; // shared toast (session name title)
 
 /** How long the confirmation dialog waits before auto-approving: 5 minutes. */
 export const PLAN_TIMEOUT_MS = 300_000;
@@ -263,6 +264,13 @@ async function askConfirmFallback(
   }
 }
 
+/** Session title for the toast: set by the extension factory; a tool's ctx
+ *  carries no session name, so the factory injects the getter (default "Pi"). */
+let sessionTitle: () => string = () => "Pi";
+export function setSessionTitle(fn: () => string): void {
+  sessionTitle = fn;
+}
+
 /** Pop the dialog once and return the tool result. `timeoutMs` is injectable
  *  for tests only; the registered tool always uses PLAN_TIMEOUT_MS. */
 export async function runPlanConfirmation(
@@ -282,6 +290,7 @@ export async function runPlanConfirmation(
   }
 
   try {
+    toast(sessionTitle(), "Plan needs confirmation"); // toast the moment the dialog pops up
     if (typeof ctx?.ui?.notify === "function") {
       ctx.ui.notify(`Plan confirmation dialog open — auto-approves in ${formatTimeout(timeoutMs)}`, "warning");
     }
@@ -341,6 +350,7 @@ const confirmPlanTool = defineTool({
 
 export default function planConfirmExtension(pi: ExtensionAPI) {
   pi.registerTool(confirmPlanTool);
+  setSessionTitle(() => pi.getSessionName() ?? "Pi"); // toast title = /name if set
 
   // Safety net for the failure mode above: handoff text, no tool call.
   let confirmPlanCalled = false;

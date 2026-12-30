@@ -8,7 +8,8 @@
  *   Before the agent runs a bash command, this extension checks it for
  *     - git commands that can DESTROY WORK (uncommitted changes, untracked files,
  *       commits, branches, remote history; list below), and
- *     - recursive deletion (rm -r, rm -rf, rm --recursive).
+ *     - recursive deletion (rm -r, rm -rf, rm --recursive), except when
+ *       every target is strictly inside /tmp (the agent's playground).
  *   Such a command only runs if you confirm it in a dialog.
  *   Everything else passes without asking, including git add, commit, init, clone,
  *   merge, pull, fetch, cherry-pick, revert and a plain push (no force).
@@ -47,6 +48,14 @@
  *   rm -f, mv -f, worktree / submodule / checkout-index with --force
  *   reflog expire|delete, gc --prune=now, prune, update-ref -d, filter-branch, filter-repo
  *
+ * /tmp playground: a recursive rm passes without asking if it has at least
+ *   one target and EVERY target is strictly inside /tmp (`/tmp/<child>`,
+ *   quotes and globs under the prefix allowed). `/tmp` itself, `/tmpfoo`,
+ *   relative paths, `$VAR` / `~` and any `..` segment still ask — a `..`
+ *   can escape through a symlinked intermediate, so it is rejected outright.
+ *   A command mixing /tmp and other targets, or with a second rm outside
+ *   /tmp, still asks.
+ *
  * How it matches: every `git [global options] <subcommand> <args up to the next ; & | or newline>`
  * is looked at wherever it appears, even inside quotes, `$( )` or after `xargs`/`sudo`. Prose such as
  * `echo "no git repository"` is harmless because "repository" is not on the list above.
@@ -57,7 +66,7 @@
  * `git nuke` passes. Add such names to gitReason() if you use them.
  */
 
-import { chime as bell } from "./notify-on-settle.ts";
+import { chime as bell, toast } from "./notify-on-settle.ts";
 import { trackExtensionRun } from "./stats.ts"; // global usage counter (stats extension)
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui"; // ANSI-aware line wrapping for the dialog
 
@@ -192,6 +201,65 @@ export interface RiskHit {
   end: number;
 }
 
+/** Split an rm argument string into shell words, honouring single/double
+ *  quotes (so `rm -rf "/tmp/my dir"` stays one target). Quote characters
+ *  are stripped; a backslash outside quotes escapes the next character. */
+function splitRmArgs(raw: string): string[] {
+  const tokens: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  let hasToken = false; // an (empty) quoted word still counts as a token
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === "\\" && quote === '"' && i + 1 < raw.length && '"\\'.includes(raw[i + 1])) cur += raw[++i];
+      else cur += c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      hasToken = true;
+    } else if (c === "\\" && i + 1 < raw.length) {
+      cur += raw[++i];
+      hasToken = true;
+    } else if (/\s/.test(c)) {
+      if (hasToken || cur) {
+        tokens.push(cur);
+        cur = "";
+        hasToken = false;
+      }
+    } else {
+      cur += c;
+      hasToken = true;
+    }
+  }
+  if (hasToken || cur) tokens.push(cur);
+  return tokens;
+}
+
+/** True if `target` is provably a child of /tmp: absolute `/tmp/<child>`
+ *  with no `..` segment, no variable/`~` expansion, and not /tmp itself. */
+function isTmpOnlyTarget(target: string): boolean {
+  if (!target.startsWith("/tmp/") || /[$`~]/.test(target)) return false;
+  const parts = target.slice("/tmp/".length).split("/").filter((p) => p.length > 0);
+  return parts.length > 0 && !parts.some((p) => p === "..") && !parts.every((p) => p === ".");
+}
+
+/** The operands of an rm invocation: everything that is not a flag, with
+ *  `--` ending flag parsing. */
+function rmTargets(tokens: string[]): string[] {
+  const targets: string[] = [];
+  let flagsDone = false;
+  for (const t of tokens) {
+    if (!flagsDone && t === "--") {
+      flagsDone = true;
+      continue;
+    }
+    if (!flagsDone && t.length > 1 && t.startsWith("-")) continue;
+    targets.push(t);
+  }
+  return targets;
+}
+
 /** First match wins (git is checked before rm, as before). The span covers the
  *  whole responsible invocation — `git … <subcommand> <args>` or `rm <args>` —
  *  so in a compound command only that part is highlighted, not the whole line. */
@@ -213,8 +281,13 @@ export function findRisk(command: string): RiskHit | null {
     return { reason, start, end };
   }
   for (const m of command.matchAll(RM_CALL)) {
-    const args = m[1].split(/\s+/);
-    if (!args.some((a) => /^-[A-Za-z]*[rR][A-Za-z]*$/.test(a) || a === "--recursive")) continue;
+    const tokens = splitRmArgs(m[1]);
+    if (!tokens.some((a) => /^-[A-Za-z]*[rR][A-Za-z]*$/.test(a) || a === "--recursive")) continue;
+    // /tmp playground: exempt only if there is at least one target and
+    // every target is strictly inside /tmp. Keep scanning — a later rm
+    // outside /tmp in the same command still asks.
+    const targets = rmTargets(tokens);
+    if (targets.length > 0 && targets.every(isTmpOnlyTarget)) continue;
     const start = m.index + (m[0].charAt(0) === "r" ? 0 : 1);
     let end = m.index + m[0].length;
     while (end > start && /\s/.test(command.charAt(end - 1))) end--;
@@ -373,8 +446,9 @@ export default function (pi: any) {
 
     try {
       ringBell(); // bell at the moment the dialog pops up (notify-on-settle.ts)
+      toast(pi.getSessionName() ?? "Pi", "Command-Confirmation needed"); // toast at the moment the dialog pops up
     } catch {
-      // a broken bell must never keep the dialog (or the gate) from working
+      // a broken bell/toast must never keep the dialog (or the gate) from working
     }
 
     try {

@@ -1,6 +1,6 @@
 // plan-confirm.test.mjs — unit + wiring tests for the confirm_plan extension.
 //
-// Run:  node --test test/   (from ~/.pi/agent/projects/plan-confirm)
+// Run:  node --test test/   (from ~/.pi/agent/projects/confirmation-dialogs/plan-confirm)
 //
 // Contract under test:
 //   - PLAN_TIMEOUT_MS is exactly 5 minutes (300_000 ms).
