@@ -2,32 +2,32 @@
   "version": 1,
   "tools": {
     "read": {
-      "calls": 6365,
-      "totalMs": 17157,
+      "calls": 6439,
+      "totalMs": 17342,
       "maxMs": 1282,
       "firstSeen": "2026-11-03T12:47:05.669Z",
-      "lastUsed": "2026-12-30T08:27:23.169Z"
+      "lastUsed": "2026-12-30T11:42:43.523Z"
     },
     "bash": {
-      "calls": 26408,
-      "totalMs": 119204069,
+      "calls": 26630,
+      "totalMs": 119305580,
       "maxMs": 10897858,
       "firstSeen": "2026-11-03T12:47:36.628Z",
-      "lastUsed": "2026-12-30T08:46:05.664Z"
+      "lastUsed": "2026-12-30T11:49:48.747Z"
     },
     "write": {
-      "calls": 2006,
-      "totalMs": 9862194,
+      "calls": 2071,
+      "totalMs": 9862338,
       "maxMs": 9560290,
       "firstSeen": "2026-11-03T12:56:37.582Z",
-      "lastUsed": "2026-12-30T08:27:58.827Z"
+      "lastUsed": "2026-12-30T11:38:24.814Z"
     },
     "edit": {
-      "calls": 4234,
-      "totalMs": 12786,
+      "calls": 4303,
+      "totalMs": 13004,
       "maxMs": 2623,
       "firstSeen": "2026-11-03T12:58:35.457Z",
-      "lastUsed": "2026-12-30T08:44:19.163Z"
+      "lastUsed": "2026-12-30T11:42:55.706Z"
     },
     "search": {
       "calls": 144,
@@ -93,11 +93,11 @@
       "lastUsed": "2026-12-21T08:06:58.965Z"
     },
     "codemode": {
-      "calls": 61,
-      "totalMs": 26742,
+      "calls": 71,
+      "totalMs": 26982,
       "maxMs": 23419,
       "firstSeen": "2026-12-21T22:24:13.412Z",
-      "lastUsed": "2026-12-28T20:37:19.336Z"
+      "lastUsed": "2026-12-30T10:10:45.167Z"
     },
     "mcp__hyperbox__hyperbox_status": {
       "calls": 4,
@@ -121,11 +121,11 @@
       "lastUsed": "2026-12-28T15:15:58.258Z"
     },
     "confirm_plan": {
-      "calls": 38,
-      "totalMs": 2757163,
+      "calls": 41,
+      "totalMs": 2803601,
       "maxMs": 300108,
       "firstSeen": "2026-12-23T18:02:38.846Z",
-      "lastUsed": "2026-12-28T20:35:28.029Z"
+      "lastUsed": "2026-12-30T11:35:34.968Z"
     },
     "mcp__hyperbox__get_attachment": {
       "calls": 2,

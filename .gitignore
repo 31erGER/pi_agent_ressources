@@ -30,3 +30,4 @@ models-store.json.bak-reasoning
 skills/distribution-deal-check--88ed65fe62
 skills/price-history-recorder--c04f1d1c82
 skills/revisit-pass--862aa17d76
+skills/visual-verifier/**/node_modules
