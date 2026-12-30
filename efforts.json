@@ -288,13 +288,13 @@
     "max": "xhigh"
   },
   "GlimmerR": {
-    "off": "none",
-    "minimal": "minimal",
+    "off": null,
+    "minimal": null,
     "low": "low",
     "medium": "medium",
-    "high": "high",
+    "high": null,
     "xhigh": "xhigh",
-    "max": "xhigh"
+    "max": null
   },
   "GlimmerUncensored": {
     "off": "none",
@@ -513,6 +513,42 @@
     "max": "xhigh"
   },
   "active": {
+    "off": "none",
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh"
+  },
+  "muse-glimmer-1.5-30b-u5": {
+    "off": "none",
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh"
+  },
+  "muse-glimmer-1.5-30b-u5-lang": {
+    "off": "none",
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh"
+  },
+  "GlimmerQ5R": {
+    "off": "none",
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh"
+  },
+  "muse15-u5": {
     "off": "none",
     "minimal": "minimal",
     "low": "low",
