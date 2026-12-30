@@ -48,6 +48,26 @@ test("decideFromChoice: no rejects", () => {
   assert.deepEqual(mod.decideFromChoice("no"), { approved: false, outcome: "rejected" });
 });
 
+// Toast format mirrors notify-on-settle's settle toast: fixed label as
+// title, "Session: <name>" as body (not the other way round).
+test("buildPlanToast: title is 'Plan needs confirmation', body is 'Session: <name>'", () => {
+  assert.deepEqual(mod.buildPlanToast("my-session"), {
+    title: "Plan needs confirmation",
+    body: "Session: my-session",
+  });
+});
+
+test("buildPlanToast: falls back to 'Pi' when no session name is set", () => {
+  assert.deepEqual(mod.buildPlanToast(undefined), {
+    title: "Plan needs confirmation",
+    body: "Session: Pi",
+  });
+  assert.deepEqual(mod.buildPlanToast(null), {
+    title: "Plan needs confirmation",
+    body: "Session: Pi",
+  });
+});
+
 test("formatCountdown renders mm:ss", () => {
   assert.equal(mod.formatCountdown(300_000), "5:00");
   assert.equal(mod.formatCountdown(10_000), "0:10");

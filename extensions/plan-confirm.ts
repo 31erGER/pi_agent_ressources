@@ -32,7 +32,7 @@
  */
 
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { toast } from "./notify-on-settle.ts"; // shared toast (session name title)
+import { toast } from "./notify-on-settle.ts"; // shared toast (same title/body pattern as its settle toast)
 
 /** How long the confirmation dialog waits before auto-approving: 5 minutes. */
 export const PLAN_TIMEOUT_MS = 300_000;
@@ -264,11 +264,17 @@ async function askConfirmFallback(
   }
 }
 
-/** Session title for the toast: set by the extension factory; a tool's ctx
- *  carries no session name, so the factory injects the getter (default "Pi"). */
-let sessionTitle: () => string = () => "Pi";
-export function setSessionTitle(fn: () => string): void {
-  sessionTitle = fn;
+/** Toast arguments, mirroring notify-on-settle's settle toast: fixed label
+ *  as title, "Session: <name>" as body (fallback "Pi" when unnamed). */
+export function buildPlanToast(sessionName: string | null | undefined): { title: string; body: string } {
+  return { title: "Plan needs confirmation", body: `Session: ${sessionName ?? "Pi"}` };
+}
+
+/** Session name for the toast body: set by the extension factory; a tool's
+ *  ctx carries no session name, so the factory injects the getter. */
+let sessionName: () => string | null | undefined = () => "Pi";
+export function setSessionName(fn: () => string | null | undefined): void {
+  sessionName = fn;
 }
 
 /** Pop the dialog once and return the tool result. `timeoutMs` is injectable
@@ -290,7 +296,8 @@ export async function runPlanConfirmation(
   }
 
   try {
-    toast(sessionTitle(), "Plan needs confirmation"); // toast the moment the dialog pops up
+    const planToast = buildPlanToast(sessionName()); // toast the moment the dialog pops up
+    toast(planToast.title, planToast.body);
     if (typeof ctx?.ui?.notify === "function") {
       ctx.ui.notify(`Plan confirmation dialog open — auto-approves in ${formatTimeout(timeoutMs)}`, "warning");
     }
@@ -350,7 +357,7 @@ const confirmPlanTool = defineTool({
 
 export default function planConfirmExtension(pi: ExtensionAPI) {
   pi.registerTool(confirmPlanTool);
-  setSessionTitle(() => pi.getSessionName() ?? "Pi"); // toast title = /name if set
+  setSessionName(() => pi.getSessionName()); // toast body = "Session: /name" if set
 
   // Safety net for the failure mode above: handoff text, no tool call.
   let confirmPlanCalled = false;
