@@ -4,9 +4,6 @@
   "httpIdleTimeoutMs": 0,
   "enableInstallTelemetry": false,
   "reserveTokens": 32768,
-  "extensions": [
-    "/home/julian/.pi/projects/audio-notification/notify-on-settle.ts"
-  ],
   "theme": "system",
   "hideThinkingBlock": true,
   "modelThinkingLevels": {
