@@ -1,6 +1,6 @@
 ---
 name: design-first
-description: Design a UI before writing any UI code: wireframe/mockup, design tokens, and visual acceptance criteria. Load whenever a task adds or restructures UI (new views, layout changes, forms, panels) — before touching index.html, app.js, or any stylesheet.
+description: "Design a UI before writing any UI code: wireframe/mockup, design tokens, and visual acceptance criteria. Load whenever a task adds or restructures UI (new views, layout changes, forms, panels) — before touching index.html, app.js, or any stylesheet."
 ---
 
 # Skill: Design First (mockup before code)
